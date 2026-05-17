@@ -581,7 +581,7 @@ export async function updateUserPreferences(userId, prefs) {
       notif_vencimento: prefs.notifVencimento,
       notif_ia: prefs.notifIA,
       whatzap: prefs.whatsapp,
-      phone: prefs.whatsapp, // Salvando também na coluna 'phone'
+      phone: prefs.whatsapp,
       dark_mode: prefs.darkMode,
       biometria: prefs.biometria,
       relatorio_semanal: prefs.relatorio,
@@ -594,4 +594,64 @@ export async function updateUserPreferences(userId, prefs) {
     throw error;
   }
   return data[0];
+}
+
+// ─── Import em Massa ──────────────────────────────────────────────────────
+
+export async function bulkImportTransactions(userId, rows) {
+  const insertions = rows.map(r => ({
+    user_id: userId,
+    descricao: r.descricao,
+    valor: r.valor,
+    categoria_id: r.categoria_id || null,
+    conta_id: null,
+    data_vencimento: r.data_vencimento,
+    tipo: r.tipo,
+    forma_pagamento: 'DINHEIRO',
+    status: r.status || 'PENDENTE',
+    recorrente: false,
+    parcelado: false,
+  }));
+
+  const BATCH = 50;
+  for (let i = 0; i < insertions.length; i += BATCH) {
+    const { error } = await supabase
+      .from('transacoes_financeiras')
+      .insert(insertions.slice(i, i + BATCH));
+    if (error) throw error;
+  }
+}
+
+// ─── WhatsApp ─────────────────────────────────────────────────────────────
+
+export async function getWhatsappConnection(userId) {
+  const { data, error } = await supabase
+    .from('whatsapp_usuarios')
+    .select('id, phone, nome, ativo, created_at')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function connectWhatsapp(userId, phone, nome) {
+  const cleanPhone = phone.replace(/\D/g, '');
+  const { data, error } = await supabase
+    .from('whatsapp_usuarios')
+    .upsert(
+      { user_id: userId, phone: cleanPhone, nome, ativo: true },
+      { onConflict: 'user_id' }
+    )
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function disconnectWhatsapp(userId) {
+  const { error } = await supabase
+    .from('whatsapp_usuarios')
+    .delete()
+    .eq('user_id', userId);
+  if (error) throw error;
 }

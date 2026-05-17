@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { AnimatePresence } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../components/Icon';
 import GerenciarContas, { BancoBadge, BANCOS } from '../components/GerenciarContas';
 import { useAuth } from '../contexts/AuthContext';
-import { getUserPreferences, updateUserPreferences, getContaSaldos } from '../lib/database';
+import {
+  getUserPreferences, updateUserPreferences, getContaSaldos,
+  getWhatsappConnection, connectWhatsapp, disconnectWhatsapp,
+} from '../lib/database';
 
 const Toggle = ({ enabled, onChange }) => (
   <button
@@ -51,10 +54,19 @@ const Ajustes = () => {
   const [loadingContas, setLoadingContas] = useState(false);
   const [isContasOpen, setIsContasOpen] = useState(false);
 
+  const [whatsappConn, setWhatsappConn] = useState(null);
+  const [loadingWhatsapp, setLoadingWhatsapp] = useState(true);
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [connectPhone, setConnectPhone] = useState('');
+  const [connectLoading, setConnectLoading] = useState(false);
+  const [connectError, setConnectError] = useState('');
+  const [disconnectLoading, setDisconnectLoading] = useState(false);
+
   useEffect(() => {
     if (user) {
       loadPreferences();
       loadContas();
+      loadWhatsappConnection();
     }
   }, [user]);
 
@@ -112,6 +124,59 @@ const Ajustes = () => {
       return `+${numbers.slice(0, 2)} (${numbers.slice(2, 4)}) ${numbers.slice(4, 9)}-${numbers.slice(9)}`;
     }
     return value;
+  };
+
+  const loadWhatsappConnection = async () => {
+    setLoadingWhatsapp(true);
+    try {
+      const data = await getWhatsappConnection(user.id);
+      setWhatsappConn(data);
+    } catch (e) {
+      console.error('Erro ao carregar WhatsApp:', e);
+    } finally {
+      setLoadingWhatsapp(false);
+    }
+  };
+
+  const formatPhoneInput = (value) => {
+    const nums = value.replace(/\D/g, '').slice(0, 11);
+    if (nums.length <= 2) return nums.length ? `(${nums}` : '';
+    if (nums.length <= 7) return `(${nums.slice(0, 2)}) ${nums.slice(2)}`;
+    return `(${nums.slice(0, 2)}) ${nums.slice(2, 7)}-${nums.slice(7)}`;
+  };
+
+  const handleConnect = async () => {
+    const nums = connectPhone.replace(/\D/g, '');
+    if (nums.length < 10 || nums.length > 11) {
+      setConnectError('Informe um número válido com DDD (ex: 11999999999)');
+      return;
+    }
+    setConnectError('');
+    setConnectLoading(true);
+    try {
+      const phone = `55${nums}`;
+      const nome = user.user_metadata?.name || user.email?.split('@')[0] || 'Usuário';
+      const data = await connectWhatsapp(user.id, phone, nome);
+      setWhatsappConn(data);
+      setShowConnectModal(false);
+      setConnectPhone('');
+    } catch (e) {
+      setConnectError(e.message || 'Erro ao conectar. Tente novamente.');
+    } finally {
+      setConnectLoading(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setDisconnectLoading(true);
+    try {
+      await disconnectWhatsapp(user.id);
+      setWhatsappConn(null);
+    } catch (e) {
+      console.error('Erro ao desconectar:', e);
+    } finally {
+      setDisconnectLoading(false);
+    }
   };
 
   const saldoTotal = contaSaldos.reduce((s, c) => s + (c.saldo || 0), 0);
@@ -257,23 +322,64 @@ const Ajustes = () => {
               <div className="flex items-center gap-2 mb-4">
                 <Icon name="chat" className="text-primary-fixed text-[20px]" />
                 <h3 className="font-headline font-bold text-on-surface">WhatsApp IA</h3>
-                <span className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/10 border border-primary-fixed/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary-fixed animate-pulse" />
-                  <span className="font-label text-[9px] uppercase tracking-widest text-primary-fixed">Conectado</span>
-                </span>
+                {loadingWhatsapp ? (
+                  <div className="ml-auto w-4 h-4 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin" />
+                ) : whatsappConn ? (
+                  <span className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed/10 border border-primary-fixed/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary-fixed animate-pulse" />
+                    <span className="font-label text-[9px] uppercase tracking-widest text-primary-fixed">Conectado</span>
+                  </span>
+                ) : (
+                  <span className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-highest border border-outline-variant/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-surface-variant" />
+                    <span className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant">Desconectado</span>
+                  </span>
+                )}
               </div>
-              <p className="text-on-surface-variant text-xs leading-relaxed mb-4">
-                Seu agente IA está ativo e monitorando mensagens financeiras no WhatsApp ({formatWhatsApp(prefs.whatzapRegistered || user?.user_metadata?.whatsapp || user?.phone)}).
-                Última sincronização: há 2 minutos.
-              </p>
-              <div className="flex gap-2">
-                <button className="flex-1 py-2 rounded-lg bg-error/10 text-error border border-error/20 font-label text-[10px] uppercase tracking-widest hover:bg-error/20 transition-colors">
-                  Desconectar
-                </button>
-                <button className="flex-1 py-2 rounded-lg bg-primary-fixed text-on-primary font-label text-[10px] uppercase tracking-widest font-bold hover:brightness-110 transition-all">
-                  Configurar
-                </button>
-              </div>
+
+              {whatsappConn ? (
+                <>
+                  <div className="flex items-center gap-3 p-3 rounded-xl bg-primary-fixed/5 border border-primary-fixed/10 mb-4">
+                    <div className="w-9 h-9 rounded-full bg-primary-fixed/10 flex items-center justify-center flex-shrink-0">
+                      <Icon name="person" className="text-primary-fixed text-[18px]" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-on-surface text-sm font-semibold">{formatWhatsApp(whatsappConn.phone)}</p>
+                      <p className="text-on-surface-variant text-[10px]">Registra lançamentos pelo chat</p>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleDisconnect}
+                      disabled={disconnectLoading}
+                      className="flex-1 py-2.5 rounded-lg bg-error/10 text-error border border-error/20 font-label text-[10px] uppercase tracking-widest hover:bg-error/20 transition-colors disabled:opacity-50"
+                    >
+                      {disconnectLoading ? '...' : 'Desconectar'}
+                    </button>
+                    <button
+                      onClick={() => { setConnectPhone(''); setConnectError(''); setShowConnectModal(true); }}
+                      className="flex-1 py-2.5 rounded-lg bg-primary-fixed text-on-primary font-label text-[10px] uppercase tracking-widest font-bold hover:brightness-110 transition-all"
+                    >
+                      Alterar Número
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-on-surface-variant text-xs leading-relaxed mb-4">
+                    Conecte seu WhatsApp para registrar lançamentos enviando mensagens como{' '}
+                    <span className="text-on-surface font-semibold">"paguei R$50 no mercado"</span>{' '}
+                    diretamente pelo chat.
+                  </p>
+                  <button
+                    onClick={() => { setConnectPhone(''); setConnectError(''); setShowConnectModal(true); }}
+                    className="w-full py-3 rounded-xl bg-primary-fixed text-on-primary font-headline font-bold text-xs flex items-center justify-center gap-2 hover:brightness-110 transition-all"
+                  >
+                    <Icon name="link" className="text-sm" />
+                    Conectar WhatsApp
+                  </button>
+                </>
+              )}
             </div>
 
           </div>
@@ -390,6 +496,113 @@ const Ajustes = () => {
             onClose={() => setIsContasOpen(false)}
             onContasChange={loadContas}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Modal Conectar WhatsApp */}
+      <AnimatePresence>
+        {showConnectModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setShowConnectModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 24 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 24 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className="w-full max-w-sm bg-surface-container rounded-2xl p-6 shadow-2xl"
+              onClick={e => e.stopPropagation()}
+            >
+              {/* Cabeçalho */}
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 rounded-xl bg-primary-fixed/10 flex items-center justify-center">
+                  <Icon name="chat" className="text-primary-fixed text-[20px]" />
+                </div>
+                <div>
+                  <h3 className="font-headline font-bold text-on-surface">Conectar WhatsApp</h3>
+                  <p className="text-on-surface-variant text-xs">Vincule seu número ao Controla+</p>
+                </div>
+                <button
+                  onClick={() => setShowConnectModal(false)}
+                  className="ml-auto p-1.5 rounded-lg hover:bg-surface-container-highest text-on-surface-variant transition-colors"
+                >
+                  <Icon name="close" className="text-[18px]" />
+                </button>
+              </div>
+
+              {/* Passos */}
+              <div className="mb-5 space-y-3">
+                {[
+                  'Informe seu número com DDD abaixo',
+                  'Salve o número do bot nos seus contatos',
+                  'Envie "Oi" para ativar e começar a registrar',
+                ].map((text, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <span className="w-6 h-6 rounded-full bg-primary-fixed text-on-primary text-[10px] font-bold flex items-center justify-center flex-shrink-0">
+                      {i + 1}
+                    </span>
+                    <p className="text-on-surface-variant text-xs leading-relaxed">{text}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Input do telefone */}
+              <div className="mb-5">
+                <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant mb-2 block">
+                  Seu número do WhatsApp
+                </label>
+                <div className={`flex items-center gap-2 p-3 rounded-xl border bg-surface-container-lowest transition-colors ${
+                  connectError ? 'border-error' : 'border-outline-variant/20 focus-within:border-primary-fixed'
+                }`}>
+                  <span className="text-on-surface-variant text-sm select-none">🇧🇷 +55</span>
+                  <input
+                    type="tel"
+                    value={connectPhone}
+                    onChange={e => { setConnectError(''); setConnectPhone(formatPhoneInput(e.target.value)); }}
+                    onKeyDown={e => e.key === 'Enter' && handleConnect()}
+                    placeholder="(11) 99999-9999"
+                    maxLength={15}
+                    autoFocus
+                    className="flex-1 bg-transparent text-on-surface text-sm outline-none placeholder:text-on-surface-variant/40"
+                  />
+                </div>
+                {connectError && (
+                  <p className="text-error text-xs mt-1.5 flex items-center gap-1">
+                    <Icon name="error_outline" className="text-[14px]" />
+                    {connectError}
+                  </p>
+                )}
+              </div>
+
+              {/* Ações */}
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setShowConnectModal(false)}
+                  className="flex-1 py-3 rounded-xl border border-outline-variant/20 text-on-surface-variant text-xs font-bold uppercase tracking-widest hover:bg-surface-container-highest transition-colors"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleConnect}
+                  disabled={connectLoading}
+                  className="flex-1 py-3 rounded-xl bg-primary-fixed text-on-primary text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  {connectLoading ? (
+                    <div className="w-4 h-4 border-2 border-on-primary/30 border-t-on-primary rounded-full animate-spin" />
+                  ) : (
+                    <>
+                      <Icon name="link" className="text-sm" />
+                      Conectar
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
         )}
       </AnimatePresence>
     </>

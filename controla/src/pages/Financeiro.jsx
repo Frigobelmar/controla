@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../components/Icon';
 import GerenciarCategorias from '../components/GerenciarCategorias';
 import { BancoBadge, BANCOS } from '../components/GerenciarContas';
 import { useAuth } from '../contexts/AuthContext';
-import { getTransactions, getSummaryStats, getCategorySpending, recordPartialPayment, updateTransaction, getCategories } from '../lib/database';
+import { getTransactions, getSummaryStats, getCategorySpending, recordPartialPayment, updateTransaction, getCategories, bulkImportTransactions } from '../lib/database';
 import ModalPagamento from '../components/ModalPagamento';
 import { formatDate } from '../lib/utils';
 
@@ -97,6 +97,13 @@ const Financeiro = ({ setTab, openTransaction }) => {
   const [isCategoriasOpen, setIsCategoriasOpen] = useState(false);
   const [pagamentoTx, setPagamentoTx] = useState(null);
   const [loadingPagamento, setLoadingPagamento] = useState(false);
+
+  // Export / Import
+  const [showDataMenu, setShowDataMenu] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState('');
+  const fileInputRef = useRef(null);
 
   // Novos filtros
   const [selectedStatus, setSelectedStatus] = useState('Todos');
@@ -200,6 +207,206 @@ const Financeiro = ({ setTab, openTransaction }) => {
     }
   };
 
+  // ── Export Excel ─────────────────────────────────────────────────────────
+  const exportExcel = async () => {
+    const { default: XLSX } = await import('xlsx');
+    const rows = transactions.map(t => ({
+      'Data':       t.data_vencimento,
+      'Descrição':  t.descricao,
+      'Categoria':  t.categorias?.nome || '',
+      'Tipo':       t.tipo === 'RECEBER' ? 'Receita' : 'Despesa',
+      'Valor':      Number(t.valor),
+      'Status':     t.status === 'PAGO' ? 'Pago' : 'Pendente',
+      'Conta':      t.contas_bancarias?.nome || '',
+    }));
+
+    const resumo = [
+      { 'Métrica': 'Receitas (Pagas)',   'Valor': stats.receitas },
+      { 'Métrica': 'Despesas (Pagas)',   'Valor': stats.despesas },
+      { 'Métrica': 'Saldo Atual',        'Valor': stats.saldo },
+      { 'Métrica': 'Receitas (Previstas)','Valor': stats.receitasTotal },
+      { 'Métrica': 'Despesas (Previstas)','Valor': stats.despesasTotal },
+      { 'Métrica': 'Saldo Previsto',     'Valor': stats.saldoTotal },
+    ];
+
+    const wbExtrato = XLSX.utils.json_to_sheet(rows);
+    const wbResumo  = XLSX.utils.json_to_sheet(resumo);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wbExtrato, 'Extrato');
+    XLSX.utils.book_append_sheet(wb, wbResumo,  'Resumo');
+
+    const periodo = periodType === 'Mês' ? new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) : periodType;
+    XLSX.writeFile(wb, `controla-financeiro-${periodo}.xlsx`);
+    setShowDataMenu(false);
+  };
+
+  // ── Export PDF ──────────────────────────────────────────────────────────
+  const exportPDF = async () => {
+    const { jsPDF } = await import('jspdf');
+    const { default: autoTable } = await import('jspdf-autotable');
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const periodo = periodType === 'Mês'
+      ? new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+      : periodType;
+
+    // Cabeçalho
+    doc.setFillColor(30, 30, 40);
+    doc.rect(0, 0, 210, 35, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Controla+', 14, 15);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Relatório Financeiro', 14, 22);
+    doc.text(periodo, 14, 29);
+    doc.setFontSize(8);
+    doc.text(`Gerado em ${new Date().toLocaleDateString('pt-BR')}`, 140, 22);
+
+    // Cards de resumo
+    doc.setTextColor(30, 30, 40);
+    const fmt = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const cards = [
+      { label: 'Receitas',  value: fmt(stats.receitasTotal), color: [22, 163, 74] },
+      { label: 'Despesas',  value: fmt(stats.despesasTotal), color: [220, 38, 38] },
+      { label: 'Saldo',     value: fmt(stats.saldoTotal),    color: stats.saldoTotal >= 0 ? [22, 163, 74] : [220, 38, 38] },
+    ];
+    cards.forEach((c, i) => {
+      const x = 14 + i * 62;
+      doc.setFillColor(245, 245, 250);
+      doc.roundedRect(x, 42, 58, 22, 2, 2, 'F');
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 100, 120);
+      doc.text(c.label, x + 4, 50);
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(...c.color);
+      doc.text(c.value, x + 4, 59);
+    });
+
+    // Tabela de transações
+    autoTable(doc, {
+      startY: 72,
+      head: [['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor', 'Status']],
+      body: transactions.map(t => [
+        t.data_vencimento,
+        t.descricao,
+        t.categorias?.nome || '-',
+        t.tipo === 'RECEBER' ? 'Receita' : 'Despesa',
+        fmt(t.valor),
+        t.status === 'PAGO' ? 'Pago' : 'Pendente',
+      ]),
+      headStyles: { fillColor: [30, 30, 40], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+      bodyStyles: { fontSize: 8, textColor: [40, 40, 60] },
+      alternateRowStyles: { fillColor: [248, 248, 252] },
+      columnStyles: {
+        0: { cellWidth: 22 },
+        4: { halign: 'right' },
+        5: { halign: 'center' },
+      },
+      didDrawCell: (data) => {
+        if (data.section === 'body' && data.column.index === 3) {
+          const isReceita = data.cell.raw === 'Receita';
+          doc.setTextColor(isReceita ? 22 : 220, isReceita ? 163 : 38, isReceita ? 74 : 38);
+        }
+      },
+    });
+
+    doc.save(`controla-financeiro-${periodo}.pdf`);
+    setShowDataMenu(false);
+  };
+
+  // ── Import Excel/CSV ────────────────────────────────────────────────────
+  const handleFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError('');
+    const XLSX = (await import('xlsx')).default;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const wb = XLSX.read(ev.target.result, { type: 'binary', cellDates: true });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const raw = XLSX.utils.sheet_to_json(ws, { defval: '' });
+
+        const cats = allCategories;
+        const findCat = (nome) => cats.find(c =>
+          c.nome.toLowerCase() === String(nome).toLowerCase().trim()
+        );
+
+        const parseDate = (v) => {
+          if (!v) return new Date().toISOString().split('T')[0];
+          if (v instanceof Date) return v.toISOString().split('T')[0];
+          const s = String(v).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+          const parts = s.split(/[\/\-\.]/);
+          if (parts.length === 3) {
+            const [a, b, c] = parts;
+            if (a.length === 4) return `${a}-${b.padStart(2,'0')}-${c.padStart(2,'0')}`;
+            return `${c}-${b.padStart(2,'0')}-${a.padStart(2,'0')}`;
+          }
+          return new Date().toISOString().split('T')[0];
+        };
+
+        const parseTipo = (v) => {
+          const s = String(v).toLowerCase().trim();
+          if (s.includes('rec') || s === 'r' || s.includes('entr') || s.includes('ganho')) return 'RECEBER';
+          return 'PAGAR';
+        };
+
+        const rows = raw.map((r, i) => {
+          const keys = Object.keys(r).map(k => k.toLowerCase());
+          const get = (...names) => {
+            const k = Object.keys(r).find(k => names.includes(k.toLowerCase()));
+            return k ? r[k] : '';
+          };
+
+          const catNome = get('categoria', 'category', 'cat');
+          const catMatch = findCat(catNome);
+          return {
+            _row: i + 2,
+            descricao: get('descrição', 'descricao', 'descrição', 'description', 'desc') || `Importado #${i + 1}`,
+            valor: Math.abs(parseFloat(String(get('valor', 'value', 'amount', 'vlr')).replace(',', '.')) || 0),
+            tipo: parseTipo(get('tipo', 'type', 'categoria_tipo')),
+            data_vencimento: parseDate(get('data', 'date', 'data_vencimento', 'vencimento')),
+            categoria_id: catMatch?.id || null,
+            categoria_nome: catNome || '-',
+            status: String(get('status', 'situacao') || '').toLowerCase().includes('pag') ? 'PAGO' : 'PENDENTE',
+          };
+        }).filter(r => r.valor > 0);
+
+        if (rows.length === 0) {
+          setImportError('Nenhuma linha válida encontrada. Verifique o formato do arquivo.');
+          return;
+        }
+
+        setImportPreview(rows);
+        setShowDataMenu(false);
+      } catch (err) {
+        setImportError('Erro ao ler o arquivo: ' + err.message);
+      }
+    };
+    reader.readAsBinaryString(file);
+    e.target.value = '';
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importPreview?.length) return;
+    setImportLoading(true);
+    try {
+      await bulkImportTransactions(user.id, importPreview);
+      setImportPreview(null);
+      // Recarrega lista
+      const txData = await getTransactions(user.id, { type: activeFilter, status: selectedStatus });
+      setTransactions(txData);
+    } catch (err) {
+      setImportError(err.message || 'Erro ao importar. Tente novamente.');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
   const despesasCat = catSpending.filter(c => c.tipo === 'despesa');
   const catComMeta = despesasCat.filter(c => c.meta != null && c.meta > 0);
   const totalMeta = catComMeta.reduce((a, c) => a + parseFloat(c.meta), 0);
@@ -235,6 +442,84 @@ const Financeiro = ({ setTab, openTransaction }) => {
               <Icon name="add_circle_outline" className="text-base" />
               <span className="font-label text-[10px] uppercase tracking-widest font-bold">Receita</span>
             </button>
+
+            {/* Botão Export/Import */}
+            <div className="relative">
+              <button
+                onClick={() => setShowDataMenu(v => !v)}
+                title="Exportar / Importar"
+                className="flex items-center gap-1.5 px-3 h-10 rounded-xl bg-surface-container-high border border-outline-variant/20 text-on-surface-variant hover:text-on-surface hover:border-primary-fixed/30 transition-all"
+              >
+                <Icon name="swap_vert" className="text-base" />
+                <span className="font-label text-[10px] uppercase tracking-widest hidden sm:block">Dados</span>
+              </button>
+
+              <AnimatePresence>
+                {showDataMenu && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setShowDataMenu(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95, y: -8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95, y: -8 }}
+                      transition={{ duration: 0.15 }}
+                      className="absolute right-0 top-12 z-20 w-52 bg-surface-container rounded-xl border border-outline-variant/20 shadow-xl overflow-hidden"
+                    >
+                      <div className="px-3 py-2 border-b border-outline-variant/10">
+                        <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant">Exportar</p>
+                      </div>
+                      <button
+                        onClick={exportExcel}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-on-surface hover:bg-surface-container-high transition-colors text-left"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-primary-fixed/10 flex items-center justify-center flex-shrink-0">
+                          <Icon name="table_view" className="text-primary-fixed text-[16px]" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">Excel</p>
+                          <p className="text-on-surface-variant text-[10px]">Exportar como .xlsx</p>
+                        </div>
+                      </button>
+                      <button
+                        onClick={exportPDF}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-on-surface hover:bg-surface-container-high transition-colors text-left"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-error/10 flex items-center justify-center flex-shrink-0">
+                          <Icon name="picture_as_pdf" className="text-error text-[16px]" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">PDF</p>
+                          <p className="text-on-surface-variant text-[10px]">Exportar como .pdf</p>
+                        </div>
+                      </button>
+                      <div className="px-3 py-2 border-t border-b border-outline-variant/10">
+                        <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant">Importar</p>
+                      </div>
+                      <button
+                        onClick={() => fileInputRef.current?.click()}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-on-surface hover:bg-surface-container-high transition-colors text-left"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0">
+                          <Icon name="upload_file" className="text-amber-500 text-[16px]" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">Importar</p>
+                          <p className="text-on-surface-variant text-[10px]">.xlsx ou .csv</p>
+                        </div>
+                      </button>
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={handleFileSelect}
+              />
+            </div>
+
             <button
               onClick={() => setIsCategoriasOpen(true)}
               title="Gerenciar Categorias"
@@ -627,6 +912,141 @@ const Financeiro = ({ setTab, openTransaction }) => {
           loading={loadingPagamento}
         />
       )}
+
+      {/* Modal Preview de Importação */}
+      <AnimatePresence>
+        {importPreview && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => !importLoading && setImportPreview(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 20 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 20 }}
+              transition={{ type: 'spring', damping: 25, stiffness: 300 }}
+              className="w-full max-w-2xl bg-surface-container rounded-2xl shadow-2xl overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex items-center gap-3 p-6 border-b border-outline-variant/10">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                  <Icon name="upload_file" className="text-amber-500 text-[20px]" />
+                </div>
+                <div>
+                  <h3 className="font-headline font-bold text-on-surface">Prévia da Importação</h3>
+                  <p className="text-on-surface-variant text-xs">{importPreview.length} transações encontradas</p>
+                </div>
+                {!importLoading && (
+                  <button
+                    onClick={() => setImportPreview(null)}
+                    className="ml-auto p-1.5 rounded-lg hover:bg-surface-container-highest text-on-surface-variant transition-colors"
+                  >
+                    <Icon name="close" className="text-[18px]" />
+                  </button>
+                )}
+              </div>
+
+              {/* Tabela preview */}
+              <div className="overflow-auto max-h-80">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-surface-container-high">
+                    <tr>
+                      {['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor', 'Status'].map(h => (
+                        <th key={h} className="text-left px-4 py-2.5 font-label text-[9px] uppercase tracking-widest text-on-surface-variant border-b border-outline-variant/10">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importPreview.slice(0, 50).map((r, i) => (
+                      <tr key={i} className="border-b border-outline-variant/5 hover:bg-surface-container-high/50 transition-colors">
+                        <td className="px-4 py-2.5 text-on-surface-variant">{r.data_vencimento}</td>
+                        <td className="px-4 py-2.5 text-on-surface font-medium max-w-[180px] truncate">{r.descricao}</td>
+                        <td className="px-4 py-2.5 text-on-surface-variant">{r.categoria_nome}</td>
+                        <td className="px-4 py-2.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                            r.tipo === 'RECEBER'
+                              ? 'bg-primary-fixed/10 text-primary-fixed'
+                              : 'bg-error/10 text-error'
+                          }`}>
+                            {r.tipo === 'RECEBER' ? 'Receita' : 'Despesa'}
+                          </span>
+                        </td>
+                        <td className={`px-4 py-2.5 font-headline font-bold ${r.tipo === 'RECEBER' ? 'text-primary-fixed' : 'text-error'}`}>
+                          {Number(r.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                            r.status === 'PAGO'
+                              ? 'bg-primary-fixed/10 text-primary-fixed'
+                              : 'bg-surface-container-highest text-on-surface-variant'
+                          }`}>
+                            {r.status === 'PAGO' ? 'Pago' : 'Pendente'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {importPreview.length > 50 && (
+                  <p className="text-center text-on-surface-variant text-xs py-3">
+                    + {importPreview.length - 50} linhas não exibidas
+                  </p>
+                )}
+              </div>
+
+              {/* Erro */}
+              {importError && (
+                <div className="mx-6 mt-4 p-3 rounded-xl bg-error/10 border border-error/20 flex items-center gap-2">
+                  <Icon name="error_outline" className="text-error text-[18px] flex-shrink-0" />
+                  <p className="text-error text-xs">{importError}</p>
+                </div>
+              )}
+
+              {/* Aviso */}
+              <div className="mx-6 mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-2">
+                <Icon name="info_outline" className="text-amber-500 text-[16px] flex-shrink-0 mt-0.5" />
+                <p className="text-amber-600 dark:text-amber-400 text-xs leading-relaxed">
+                  As transações serão adicionadas ao seu histórico. Categorias não reconhecidas serão importadas sem categoria.
+                </p>
+              </div>
+
+              {/* Ações */}
+              <div className="flex gap-3 p-6">
+                <button
+                  onClick={() => setImportPreview(null)}
+                  disabled={importLoading}
+                  className="flex-1 py-3 rounded-xl border border-outline-variant/20 text-on-surface-variant text-xs font-bold uppercase tracking-widest hover:bg-surface-container-high transition-colors disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={handleConfirmImport}
+                  disabled={importLoading}
+                  className="flex-1 py-3 rounded-xl bg-primary-fixed text-on-primary text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {importLoading ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-on-primary/30 border-t-on-primary rounded-full animate-spin" />
+                      Importando...
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="check_circle" className="text-sm" />
+                      Importar {importPreview.length} registros
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 };
