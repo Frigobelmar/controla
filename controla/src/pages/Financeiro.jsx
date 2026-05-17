@@ -209,7 +209,9 @@ const Financeiro = ({ setTab, openTransaction }) => {
 
   // ── Export Excel ─────────────────────────────────────────────────────────
   const exportExcel = async () => {
-    const { default: XLSX } = await import('xlsx');
+    const xlsxMod = await import('xlsx');
+    const XLSX = xlsxMod.default ?? xlsxMod;
+
     const rows = transactions.map(t => ({
       'Data':       t.data_vencimento,
       'Descrição':  t.descricao,
@@ -221,22 +223,33 @@ const Financeiro = ({ setTab, openTransaction }) => {
     }));
 
     const resumo = [
-      { 'Métrica': 'Receitas (Pagas)',   'Valor': stats.receitas },
-      { 'Métrica': 'Despesas (Pagas)',   'Valor': stats.despesas },
-      { 'Métrica': 'Saldo Atual',        'Valor': stats.saldo },
+      { 'Métrica': 'Receitas (Pagas)',    'Valor': stats.receitas },
+      { 'Métrica': 'Despesas (Pagas)',    'Valor': stats.despesas },
+      { 'Métrica': 'Saldo Atual',         'Valor': stats.saldo },
       { 'Métrica': 'Receitas (Previstas)','Valor': stats.receitasTotal },
       { 'Métrica': 'Despesas (Previstas)','Valor': stats.despesasTotal },
-      { 'Métrica': 'Saldo Previsto',     'Valor': stats.saldoTotal },
+      { 'Métrica': 'Saldo Previsto',      'Valor': stats.saldoTotal },
     ];
 
-    const wbExtrato = XLSX.utils.json_to_sheet(rows);
-    const wbResumo  = XLSX.utils.json_to_sheet(resumo);
+    const wsExtrato = XLSX.utils.json_to_sheet(rows);
+    const wsResumo  = XLSX.utils.json_to_sheet(resumo);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, wbExtrato, 'Extrato');
-    XLSX.utils.book_append_sheet(wb, wbResumo,  'Resumo');
+    XLSX.utils.book_append_sheet(wb, wsExtrato, 'Extrato');
+    XLSX.utils.book_append_sheet(wb, wsResumo,  'Resumo');
 
-    const periodo = periodType === 'Mês' ? new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }) : periodType;
-    XLSX.writeFile(wb, `controla-financeiro-${periodo}.xlsx`);
+    const periodo = periodType === 'Mês'
+      ? new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
+      : periodType;
+
+    // Download manual via Blob para garantir compatibilidade no browser
+    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `controla-financeiro-${periodo}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
     setShowDataMenu(false);
   };
 
@@ -322,7 +335,8 @@ const Financeiro = ({ setTab, openTransaction }) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setImportError('');
-    const XLSX = (await import('xlsx')).default;
+    const xlsxMod = await import('xlsx');
+    const XLSX = xlsxMod.default ?? xlsxMod;
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
