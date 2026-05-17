@@ -209,40 +209,135 @@ const Financeiro = ({ setTab, openTransaction }) => {
 
   // ── Export Excel ─────────────────────────────────────────────────────────
   const exportExcel = async () => {
-    const xlsxMod = await import('xlsx');
-    const XLSX = xlsxMod.default ?? xlsxMod;
-
-    const rows = transactions.map(t => ({
-      'Data':       t.data_vencimento,
-      'Descrição':  t.descricao,
-      'Categoria':  t.categorias?.nome || '',
-      'Tipo':       t.tipo === 'RECEBER' ? 'Receita' : 'Despesa',
-      'Valor':      Number(t.valor),
-      'Status':     t.status === 'PAGO' ? 'Pago' : 'Pendente',
-      'Conta':      t.contas_bancarias?.nome || '',
-    }));
-
-    const resumo = [
-      { 'Métrica': 'Receitas (Pagas)',    'Valor': stats.receitas },
-      { 'Métrica': 'Despesas (Pagas)',    'Valor': stats.despesas },
-      { 'Métrica': 'Saldo Atual',         'Valor': stats.saldo },
-      { 'Métrica': 'Receitas (Previstas)','Valor': stats.receitasTotal },
-      { 'Métrica': 'Despesas (Previstas)','Valor': stats.despesasTotal },
-      { 'Métrica': 'Saldo Previsto',      'Valor': stats.saldoTotal },
-    ];
-
-    const wsExtrato = XLSX.utils.json_to_sheet(rows);
-    const wsResumo  = XLSX.utils.json_to_sheet(resumo);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, wsExtrato, 'Extrato');
-    XLSX.utils.book_append_sheet(wb, wsResumo,  'Resumo');
+    const { default: ExcelJS } = await import('exceljs');
 
     const periodo = periodType === 'Mês'
       ? new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
       : periodType;
 
-    // Download manual via Blob para garantir compatibilidade no browser
-    const buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Controla+';
+    wb.created = new Date();
+
+    const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1A1A2E' } };
+    const BORDER_BOTTOM = { bottom: { style: 'thin', color: { argb: 'FF6366F1' } } };
+    const ROW_EVEN = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5FA' } };
+    const ROW_ODD  = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+    const fmtBRL = 'R$ #,##0.00';
+    const GREEN = 'FF16A34A';
+    const RED   = 'FFDC2626';
+    const GREY  = 'FF6B7280';
+
+    // ── Aba Extrato ─────────────────────────────────────────────────────────
+    const ws = wb.addWorksheet('Extrato', { views: [{ state: 'frozen', ySplit: 1 }] });
+
+    ws.columns = [
+      { header: 'Data',       key: 'data',      width: 14 },
+      { header: 'Descrição',  key: 'desc',       width: 34 },
+      { header: 'Categoria',  key: 'cat',        width: 20 },
+      { header: 'Tipo',       key: 'tipo',       width: 12 },
+      { header: 'Valor (R$)', key: 'valor',      width: 18 },
+      { header: 'Status',     key: 'status',     width: 13 },
+      { header: 'Conta',      key: 'conta',      width: 22 },
+    ];
+
+    const hRow = ws.getRow(1);
+    hRow.height = 32;
+    hRow.eachCell(cell => {
+      cell.fill = HEADER_FILL;
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10, name: 'Calibri' };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      cell.border = BORDER_BOTTOM;
+    });
+
+    transactions.forEach((t, i) => {
+      const receita = t.tipo === 'RECEBER';
+      const row = ws.addRow({
+        data:   t.data_vencimento,
+        desc:   t.descricao,
+        cat:    t.categorias?.nome || '-',
+        tipo:   receita ? 'Receita' : 'Despesa',
+        valor:  Number(t.valor),
+        status: t.status === 'PAGO' ? 'Pago' : 'Pendente',
+        conta:  t.contas_bancarias?.nome || '-',
+      });
+      row.height = 22;
+      const bg = i % 2 === 0 ? ROW_EVEN : ROW_ODD;
+      row.eachCell({ includeEmpty: true }, cell => {
+        cell.fill = bg;
+        cell.alignment = { vertical: 'middle' };
+        cell.font = { size: 10, name: 'Calibri' };
+        cell.border = { bottom: { style: 'hair', color: { argb: 'FFE5E7EB' } } };
+      });
+      const vCell = row.getCell('valor');
+      vCell.numFmt = fmtBRL;
+      vCell.font = { bold: true, color: { argb: receita ? GREEN : RED }, size: 10, name: 'Calibri' };
+      vCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+      row.getCell('tipo').font   = { color: { argb: receita ? GREEN : RED }, size: 10, name: 'Calibri' };
+      row.getCell('tipo').alignment = { horizontal: 'center', vertical: 'middle' };
+      row.getCell('status').alignment = { horizontal: 'center', vertical: 'middle' };
+      row.getCell('status').font = {
+        color: { argb: t.status === 'PAGO' ? GREEN : GREY }, size: 10, name: 'Calibri',
+      };
+    });
+
+    ws.autoFilter = { from: 'A1', to: 'G1' };
+
+    // ── Aba Resumo ──────────────────────────────────────────────────────────
+    const wsR = wb.addWorksheet('Resumo');
+    wsR.columns = [{ key: 'label', width: 32 }, { key: 'valor', width: 22 }];
+
+    // Título
+    wsR.mergeCells('A1:B1');
+    const tCell = wsR.getCell('A1');
+    tCell.value = 'Relatório Financeiro — Controla+';
+    tCell.fill  = HEADER_FILL;
+    tCell.font  = { bold: true, size: 14, color: { argb: 'FFFFFFFF' }, name: 'Calibri' };
+    tCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    wsR.getRow(1).height = 40;
+
+    wsR.mergeCells('A2:B2');
+    const pCell = wsR.getCell('A2');
+    pCell.value = periodo;
+    pCell.font  = { size: 11, color: { argb: GREY }, name: 'Calibri' };
+    pCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    wsR.getRow(2).height = 26;
+    wsR.addRow([]).height = 8;
+
+    const rHdr = wsR.addRow(['Métrica', 'Valor']);
+    rHdr.height = 28;
+    rHdr.eachCell(cell => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2D2D44' } };
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10, name: 'Calibri' };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    const metricas = [
+      { label: 'Receitas Recebidas',  valor: stats.receitas,       color: GREEN },
+      { label: 'Receitas Previstas',  valor: stats.receitasTotal,  color: GREEN },
+      { label: 'Despesas Pagas',      valor: stats.despesas,       color: RED },
+      { label: 'Despesas Previstas',  valor: stats.despesasTotal,  color: RED },
+      { label: 'Saldo Atual',         valor: stats.saldo,          color: stats.saldo    >= 0 ? GREEN : RED },
+      { label: 'Saldo Previsto',      valor: stats.saldoTotal,     color: stats.saldoTotal >= 0 ? GREEN : RED },
+    ];
+    metricas.forEach((m, i) => {
+      const row = wsR.addRow([m.label, m.valor]);
+      row.height = 26;
+      const bg = i % 2 === 0 ? ROW_EVEN : ROW_ODD;
+      row.eachCell({ includeEmpty: true }, cell => {
+        cell.fill = bg;
+        cell.font = { size: 10, name: 'Calibri' };
+        cell.alignment = { vertical: 'middle' };
+        cell.border = { bottom: { style: 'hair', color: { argb: 'FFE5E7EB' } } };
+      });
+      const vCell = row.getCell(2);
+      vCell.numFmt = fmtBRL;
+      vCell.font = { bold: true, color: { argb: m.color }, size: 11, name: 'Calibri' };
+      vCell.alignment = { horizontal: 'right', vertical: 'middle' };
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
     const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -405,6 +500,166 @@ const Financeiro = ({ setTab, openTransaction }) => {
     e.target.value = '';
   };
 
+  // ── Download Modelo ─────────────────────────────────────────────────────
+  const downloadTemplate = async () => {
+    const { default: ExcelJS } = await import('exceljs');
+
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'Controla+';
+
+    const HEADER_FILL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1A1A2E' } };
+    const GREEN = 'FF16A34A';
+    const RED   = 'FFDC2626';
+    const GREY  = 'FF6B7280';
+    const AMBER = 'FFD97706';
+
+    // ── Aba Modelo ──────────────────────────────────────────────────────────
+    const ws = wb.addWorksheet('Modelo', { views: [{ state: 'frozen', ySplit: 1 }] });
+
+    ws.columns = [
+      { header: 'Data',       key: 'data',      width: 16 },
+      { header: 'Descrição',  key: 'desc',      width: 32 },
+      { header: 'Tipo',       key: 'tipo',      width: 13 },
+      { header: 'Valor',      key: 'valor',     width: 16 },
+      { header: 'Categoria',  key: 'cat',       width: 22 },
+      { header: 'Status',     key: 'status',    width: 13 },
+    ];
+
+    const hRow = ws.getRow(1);
+    hRow.height = 32;
+    hRow.eachCell(cell => {
+      cell.fill = HEADER_FILL;
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10, name: 'Calibri' };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      cell.border = { bottom: { style: 'medium', color: { argb: 'FF6366F1' } } };
+    });
+
+    // Validação: Tipo
+    ws.dataValidations.add('C2:C10000', {
+      type: 'list', allowBlank: false,
+      formulae: ['"Receita,Despesa"'],
+      showErrorMessage: true,
+      errorStyle: 'error',
+      errorTitle: 'Tipo inválido',
+      error: 'Selecione "Receita" ou "Despesa"',
+      showInputMessage: true,
+      promptTitle: 'Tipo',
+      prompt: 'Selecione Receita ou Despesa',
+    });
+    // Validação: Status
+    ws.dataValidations.add('F2:F10000', {
+      type: 'list', allowBlank: true,
+      formulae: ['"Pago,Pendente"'],
+      showErrorMessage: true,
+      errorStyle: 'warning',
+      errorTitle: 'Status inválido',
+      error: 'Selecione "Pago" ou "Pendente"',
+    });
+
+    const exemplos = [
+      { data: '2025-05-01', desc: 'Supermercado',     tipo: 'Despesa', valor: 250.90, cat: 'Alimentação', status: 'Pago' },
+      { data: '2025-05-05', desc: 'Salário maio',      tipo: 'Receita', valor: 5000.00, cat: 'Salário',   status: 'Pago' },
+      { data: '2025-05-10', desc: 'Conta de luz',      tipo: 'Despesa', valor: 180.00, cat: 'Contas',     status: 'Pendente' },
+      { data: '2025-05-15', desc: 'Freelance design',  tipo: 'Receita', valor: 1200.00, cat: 'Freelance', status: 'Pendente' },
+      { data: '2025-05-20', desc: 'Farmácia',          tipo: 'Despesa', valor: 65.50,  cat: 'Saúde',      status: 'Pago' },
+    ];
+
+    exemplos.forEach((ex, i) => {
+      const receita = ex.tipo === 'Receita';
+      const row = ws.addRow(ex);
+      row.height = 22;
+      const bg = i % 2 === 0
+        ? { type: 'pattern', pattern: 'solid', fgColor: { argb: receita ? 'FFF0FDF4' : 'FFFFF5F5' } }
+        : { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFAFA' } };
+      row.eachCell({ includeEmpty: true }, cell => {
+        cell.fill = bg;
+        cell.font = { size: 10, name: 'Calibri' };
+        cell.alignment = { vertical: 'middle' };
+        cell.border = { bottom: { style: 'hair', color: { argb: 'FFE5E7EB' } } };
+      });
+      const vCell = row.getCell('valor');
+      vCell.numFmt = '#,##0.00';
+      vCell.font = { bold: true, color: { argb: receita ? GREEN : RED }, size: 10, name: 'Calibri' };
+      vCell.alignment = { horizontal: 'right', vertical: 'middle' };
+      row.getCell('tipo').font = { color: { argb: receita ? GREEN : RED }, size: 10, name: 'Calibri' };
+      row.getCell('tipo').alignment = { horizontal: 'center', vertical: 'middle' };
+      row.getCell('status').alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    ws.autoFilter = { from: 'A1', to: 'F1' };
+
+    // ── Aba Instruções ──────────────────────────────────────────────────────
+    const wsI = wb.addWorksheet('Instruções');
+    wsI.columns = [
+      { key: 'campo', width: 16 },
+      { key: 'formato', width: 46 },
+      { key: 'obrig', width: 16 },
+      { key: 'exemplo', width: 24 },
+    ];
+
+    wsI.mergeCells('A1:D1');
+    const tCell = wsI.getCell('A1');
+    tCell.value = 'Guia de Importação — Controla+';
+    tCell.fill  = HEADER_FILL;
+    tCell.font  = { bold: true, size: 13, color: { argb: 'FFFFFFFF' }, name: 'Calibri' };
+    tCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    wsI.getRow(1).height = 38;
+
+    wsI.mergeCells('A2:D2');
+    const subCell = wsI.getCell('A2');
+    subCell.value = 'Preencha o arquivo seguindo as regras abaixo e importe na tela Finanças → Dados → Importar';
+    subCell.font  = { size: 10, color: { argb: GREY }, name: 'Calibri', italic: true };
+    subCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    wsI.getRow(2).height = 28;
+    wsI.addRow([]).height = 6;
+
+    const iHdr = wsI.addRow(['Campo', 'Formato Aceito', 'Obrigatório', 'Exemplo']);
+    iHdr.height = 28;
+    iHdr.eachCell(cell => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2D2D44' } };
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10, name: 'Calibri' };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    const instrucoes = [
+      { campo: 'Data',       formato: 'AAAA-MM-DD  ou  DD/MM/AAAA',             obrig: '✓ Sim',  exemplo: '2025-05-01',  obrigColor: GREEN },
+      { campo: 'Descrição',  formato: 'Qualquer texto',                          obrig: '✓ Sim',  exemplo: 'Supermercado', obrigColor: GREEN },
+      { campo: 'Tipo',       formato: '"Receita"  ou  "Despesa"',                obrig: '✓ Sim',  exemplo: 'Despesa',      obrigColor: GREEN },
+      { campo: 'Valor',      formato: 'Número com ponto decimal  (ex: 250.90)', obrig: '✓ Sim',  exemplo: '250.90',       obrigColor: GREEN },
+      { campo: 'Categoria',  formato: 'Nome exato de categoria cadastrada no app', obrig: 'Não',  exemplo: 'Alimentação',  obrigColor: AMBER },
+      { campo: 'Status',     formato: '"Pago"  ou  "Pendente"  (padrão: Pendente)', obrig: 'Não', exemplo: 'Pago',        obrigColor: AMBER },
+    ];
+
+    instrucoes.forEach((item, i) => {
+      const row = wsI.addRow([item.campo, item.formato, item.obrig, item.exemplo]);
+      row.height = 26;
+      const bg = i % 2 === 0
+        ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5FA' } }
+        : { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+      row.eachCell({ includeEmpty: true }, cell => {
+        cell.fill = bg;
+        cell.font = { size: 10, name: 'Calibri' };
+        cell.alignment = { vertical: 'middle', wrapText: true };
+        cell.border = { bottom: { style: 'hair', color: { argb: 'FFE5E7EB' } } };
+      });
+      row.getCell('campo').font = { bold: true, size: 10, name: 'Calibri' };
+      const oCell = row.getCell('obrig');
+      oCell.font = { bold: true, color: { argb: item.obrigColor }, size: 10, name: 'Calibri' };
+      oCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      row.getCell('exemplo').font = { color: { argb: GREY }, size: 10, name: 'Calibri', italic: true };
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'controla-modelo-importacao.xlsx';
+    a.click();
+    URL.revokeObjectURL(url);
+    setShowDataMenu(false);
+  };
+
   const handleConfirmImport = async () => {
     if (!importPreview?.length) return;
     setImportLoading(true);
@@ -519,6 +774,18 @@ const Financeiro = ({ setTab, openTransaction }) => {
                         <div>
                           <p className="text-sm font-semibold">Importar</p>
                           <p className="text-on-surface-variant text-[10px]">.xlsx ou .csv</p>
+                        </div>
+                      </button>
+                      <button
+                        onClick={downloadTemplate}
+                        className="w-full flex items-center gap-3 px-4 py-3 text-on-surface hover:bg-surface-container-high transition-colors text-left border-t border-outline-variant/10"
+                      >
+                        <div className="w-7 h-7 rounded-lg bg-surface-container-highest flex items-center justify-center flex-shrink-0">
+                          <Icon name="file_download" className="text-on-surface-variant text-[16px]" />
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">Baixar modelo</p>
+                          <p className="text-on-surface-variant text-[10px]">Planilha com exemplos</p>
                         </div>
                       </button>
                     </motion.div>
