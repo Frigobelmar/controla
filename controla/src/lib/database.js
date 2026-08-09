@@ -286,7 +286,7 @@ export async function deleteTransaction(id) {
 /**
  * Registra um pagamento parcial dividindo a transação
  */
-export async function recordPartialPayment(txId, valorPago, proximaData) {
+export async function recordPartialPayment(txId, valorPago, proximaData, contaId) {
   // 1. Buscar transação original
   const { data: original, error: fetchError } = await supabase
     .from('transacoes_financeiras')
@@ -296,6 +296,7 @@ export async function recordPartialPayment(txId, valorPago, proximaData) {
 
   if (fetchError) throw fetchError;
 
+  const contaUsada = contaId !== undefined ? contaId : original.conta_id;
   const valorRestante = original.valor - valorPago;
 
   if (valorRestante <= 0) {
@@ -305,16 +306,18 @@ export async function recordPartialPayment(txId, valorPago, proximaData) {
       value: original.valor,
       status: 'PAGO',
       date: original.data_vencimento,
-      type: original.tipo === 'RECEBER' ? 'receita' : 'despesa'
+      type: original.tipo === 'RECEBER' ? 'receita' : 'despesa',
+      contaId: contaUsada,
     });
   }
 
-  // 2. Atualizar a original para o valor pago e status PAGO
+  // 2. Atualizar a original para o valor pago, status PAGO e conta usada no pagamento
   await supabase
     .from('transacoes_financeiras')
     .update({
       valor: valorPago,
       status: 'PAGO',
+      conta_id: contaUsada,
       data_atualizacao: new Date().toISOString()
     })
     .eq('id', txId);
@@ -327,7 +330,7 @@ export async function recordPartialPayment(txId, valorPago, proximaData) {
       descricao: `${original.descricao} (Restante)`,
       valor: valorRestante,
       categoria_id: original.categoria_id,
-      conta_id: original.conta_id,
+      conta_id: contaUsada,
       data_vencimento: proximaData || original.data_vencimento,
       tipo: original.tipo,
       forma_pagamento: original.forma_pagamento || 'DINHEIRO',

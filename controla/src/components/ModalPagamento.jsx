@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Icon from './Icon';
+import { BancoBadge, BANCOS } from './GerenciarContas';
 
 const addDays = (days) => {
   const d = new Date();
@@ -21,14 +22,26 @@ const ATALHOS = [
   { label: '60 dias', days: 60 },
 ];
 
-const ModalPagamento = ({ transacao, onClose, onConfirm, loading }) => {
+const ModalPagamento = ({ transacao, contas = [], onClose, onConfirm, loading }) => {
   const [tipo, setTipo] = useState('total');
   const [valorParcial, setValorParcial] = useState('');
   const [proximaData, setProximaData] = useState(addDays(30)); // padrão: 30 dias
+  const [contaId, setContaId] = useState(transacao?.conta_id || null);
+  const [contaDropdownOpen, setContaDropdownOpen] = useState(false);
+
+  // Se a transação não tem conta vinculada, seleciona automaticamente a conta
+  // padrão (ex.: Carteira) assim que a lista de contas estiver disponível
+  useEffect(() => {
+    if (contaId || contas.length === 0) return;
+    const padrao = contas.find(c => c.padrao) || contas[0];
+    setContaId(padrao.id);
+  }, [contas, contaId]);
 
   if (!transacao) return null;
 
   const valorTotal = Number(transacao.valor);
+  const contaSelecionada = contas.find(c => c.id === contaId) || null;
+  const getLogoKey = (c) => BANCOS.find(b => b.nome === c?.banco_nome || b.codigo === c?.banco_codigo)?.logoKey;
 
   const formatCurrency = (v) =>
     Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -45,6 +58,7 @@ const ModalPagamento = ({ transacao, onClose, onConfirm, loading }) => {
   };
 
   const podeConfirmar = () => {
+    if (contas.length > 0 && !contaId) return false;
     if (tipo === 'total') return true;
     const v = valorNumerico();
     return v > 0 && v <= valorTotal && !!proximaData;
@@ -53,7 +67,7 @@ const ModalPagamento = ({ transacao, onClose, onConfirm, loading }) => {
   const handleConfirm = () => {
     const v = valorNumerico();
     if (v <= 0) return;
-    onConfirm(transacao.id, v, tipo, proximaData);
+    onConfirm(transacao.id, v, tipo, proximaData, contaId);
   };
 
   const restante = valorTotal - valorNumerico();
@@ -99,6 +113,101 @@ const ModalPagamento = ({ transacao, onClose, onConfirm, loading }) => {
           </div>
 
           <div className="px-6 py-5 space-y-5">
+            {/* Conta utilizada no pagamento */}
+            <div className="relative">
+              <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant mb-2 block">
+                Conta para {transacao.tipo === 'RECEBER' ? 'receber' : 'pagar'}
+              </label>
+              <button
+                type="button"
+                onClick={() => setContaDropdownOpen(v => !v)}
+                className={`w-full flex items-center gap-3 p-3 bg-surface-container-low rounded-2xl border transition-colors ${
+                  contaSelecionada ? 'border-outline-variant/20 hover:border-primary-fixed/30' : 'border-amber-400/40 hover:border-amber-400/60'
+                }`}
+              >
+                {contaSelecionada ? (
+                  <>
+                    <BancoBadge
+                      logoKey={getLogoKey(contaSelecionada)}
+                      cor={contaSelecionada.banco_cor}
+                      banco={{ sigla: contaSelecionada.banco_nome?.slice(0, 2).toUpperCase() }}
+                      size="sm"
+                    />
+                    <div className="min-w-0 flex-1 text-left">
+                      <p className="font-body font-semibold text-on-surface text-sm truncate">{contaSelecionada.nome}</p>
+                      {contaSelecionada.banco_nome && (
+                        <p className="text-on-surface-variant text-[11px] truncate">{contaSelecionada.banco_nome}</p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="w-8 h-8 rounded-xl bg-amber-400/10 flex items-center justify-center flex-shrink-0">
+                      <Icon name="account_balance_wallet" className="text-amber-500 text-lg" />
+                    </div>
+                    <div className="flex-1 text-left min-w-0">
+                      <p className="text-on-surface text-sm font-semibold">Selecionar conta</p>
+                      <p className="text-on-surface-variant text-[11px] truncate">Vincule uma conta para abater o valor</p>
+                    </div>
+                  </>
+                )}
+                <Icon name={contaDropdownOpen ? 'expand_less' : 'expand_more'} className="text-on-surface-variant text-xl shrink-0" />
+              </button>
+
+              <AnimatePresence>
+                {contaDropdownOpen && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setContaDropdownOpen(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.15 }}
+                      className="absolute left-0 right-0 top-full mt-2 z-20 bg-surface-container rounded-2xl border border-outline-variant/20 shadow-xl overflow-hidden max-h-56 overflow-y-auto"
+                    >
+                      {contas.length === 0 ? (
+                        <p className="px-4 py-4 text-on-surface-variant text-xs text-center">
+                          Nenhuma conta cadastrada. Crie uma em Ajustes.
+                        </p>
+                      ) : (
+                        contas.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => { setContaId(c.id); setContaDropdownOpen(false); }}
+                            className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-surface-container-high transition-colors ${
+                              c.id === contaId ? 'bg-primary-fixed/10' : ''
+                            }`}
+                          >
+                            <BancoBadge
+                              logoKey={getLogoKey(c)}
+                              cor={c.banco_cor}
+                              banco={{ sigla: c.banco_nome?.slice(0, 2).toUpperCase() }}
+                              size="sm"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="font-body font-semibold text-on-surface text-sm truncate">{c.nome}</p>
+                              {c.banco_nome && (
+                                <p className="text-on-surface-variant text-[11px] truncate">{c.banco_nome}</p>
+                              )}
+                            </div>
+                            {c.id === contaId && <Icon name="check" className="text-primary-fixed text-lg shrink-0" />}
+                          </button>
+                        ))
+                      )}
+                    </motion.div>
+                  </>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {!contaSelecionada && contas.length > 0 && (
+              <div className="p-3 bg-amber-400/10 border border-amber-400/20 rounded-xl flex items-center gap-2">
+                <Icon name="info" className="text-amber-500 text-base shrink-0" />
+                <p className="text-[11px] text-amber-600">Escolha uma conta para abater este pagamento do saldo</p>
+              </div>
+            )}
+
             {/* Valor total */}
             <div className="p-4 bg-surface-container-low rounded-2xl flex items-center justify-between">
               <span className="text-on-surface-variant text-xs uppercase tracking-widest font-label">Valor total</span>

@@ -4,7 +4,7 @@ import Icon from '../components/Icon';
 import GerenciarCategorias from '../components/GerenciarCategorias';
 import { BancoBadge, BANCOS } from '../components/GerenciarContas';
 import { useAuth } from '../contexts/AuthContext';
-import { getTransactions, getSummaryStats, getCategorySpending, recordPartialPayment, updateTransaction, getCategories, bulkImportTransactions } from '../lib/database';
+import { getTransactions, getSummaryStats, getCategorySpending, recordPartialPayment, updateTransaction, getCategories, bulkImportTransactions, getContas, createConta } from '../lib/database';
 import ModalPagamento from '../components/ModalPagamento';
 import { formatDate } from '../lib/utils';
 
@@ -97,6 +97,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
   const [isCategoriasOpen, setIsCategoriasOpen] = useState(false);
   const [pagamentoTx, setPagamentoTx] = useState(null);
   const [loadingPagamento, setLoadingPagamento] = useState(false);
+  const [contas, setContas] = useState([]);
 
   // Export / Import
   const [showDataMenu, setShowDataMenu] = useState(false);
@@ -161,6 +162,44 @@ const Financeiro = ({ setTab, openTransaction }) => {
     loadData();
   }, [user, activeFilter, selectedStatus, selectedCategory, periodType, customDates]);
 
+  const contasInitRef = useRef(null);
+
+  useEffect(() => {
+    if (!user) return;
+    // Evita disparar a criação da Carteira duas vezes (StrictMode roda efeitos 2x em dev)
+    if (contasInitRef.current === user.id) return;
+    contasInitRef.current = user.id;
+
+    (async () => {
+      try {
+        const data = await getContas(user.id);
+        if (data.length > 0) {
+          setContas(data);
+          return;
+        }
+        // Sem contas cadastradas: cria a Carteira automaticamente como conta padrão
+        const carteira = await createConta(user.id, {
+          nome: 'Carteira',
+          tipo: 'CARTEIRA',
+          banco_nome: 'Carteira',
+          banco_codigo: 'CARTEIRA',
+          banco_cor: '#6B7280',
+          padrao: true,
+        });
+        setContas([carteira]);
+      } catch (err) {
+        console.error('Erro ao carregar/criar contas:', err);
+        // Recarrega para garantir estado consistente (ex.: outra chamada já criou a conta)
+        try {
+          const data = await getContas(user.id);
+          setContas(data);
+        } catch (err2) {
+          console.error('Erro ao recarregar contas:', err2);
+        }
+      }
+    })();
+  }, [user]);
+
   // Carrega dados de metas quando a aba é aberta
   useEffect(() => {
     if (activeView !== 'Metas' || !user) return;
@@ -179,7 +218,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
 
 
   // ── Cálculos de metas agregadas ──────────────────────────────────────────
-  const handlePagamento = async (txId, valor, tipo, proximaData) => {
+  const handlePagamento = async (txId, valor, tipo, proximaData, contaId) => {
     setLoadingPagamento(true);
     try {
       if (tipo === 'total') {
@@ -188,13 +227,13 @@ const Financeiro = ({ setTab, openTransaction }) => {
           description: tx.descricao,
           value: tx.valor,
           categoryId: tx.categoria_id,
-          contaId: tx.conta_id,
+          contaId: contaId ?? tx.conta_id,
           date: tx.data_vencimento,
           type: tx.tipo === 'RECEBER' ? 'receita' : 'despesa',
           status: 'PAGO',
         });
       } else {
-        await recordPartialPayment(txId, valor, proximaData);
+        await recordPartialPayment(txId, valor, proximaData, contaId);
       }
       // Recarrega lista
       const txData = await getTransactions(user.id, { type: activeFilter });
@@ -687,16 +726,16 @@ const Financeiro = ({ setTab, openTransaction }) => {
       <main className="pt-24 pb-32 px-6 max-w-7xl mx-auto">
 
         {/* ── Header da página ── */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-6">
           <div>
-            <p className="font-label text-[10px] uppercase tracking-[0.2em] text-on-surface-variant mb-1">
+            <p className="font-label text-[10px] uppercase tracking-[0.2em] text-on-surface-variant mb-0.5">
               {new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
             </p>
-            <h2 className="font-headline font-extrabold text-3xl text-on-surface tracking-[-0.04em]">
+            <h2 className="font-headline font-extrabold text-2xl text-on-surface tracking-[-0.04em]">
               Finanças
             </h2>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => openTransaction('expense')}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-error/10 border border-error/20 text-error hover:bg-error/20 transition-all text-sm"
@@ -812,11 +851,11 @@ const Financeiro = ({ setTab, openTransaction }) => {
         </div>
 
         {/* ── Resumo mensal ── */}
-        <section className="mb-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-1 p-6 rounded-xl bg-surface-container-low relative overflow-hidden">
+        <section className="mb-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-1 p-4 rounded-xl bg-surface-container-low relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-primary-fixed/5 rounded-full blur-3xl -mr-10 -mt-10" />
-              <div className="flex justify-between items-start mb-2">
+              <div className="flex justify-between items-start mb-1">
                 <p className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Saldo Previsto</p>
                 <div className="text-right">
                   <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant">Atual (Pago)</p>
@@ -825,38 +864,38 @@ const Financeiro = ({ setTab, openTransaction }) => {
                   </p>
                 </div>
               </div>
-              <p className={`font-headline font-extrabold text-3xl text-glow tracking-[-0.04em] ${stats.saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+              <p className={`font-headline font-extrabold text-2xl text-glow tracking-[-0.04em] ${stats.saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
                 {loading ? '...' : formatCurrency(stats.saldoTotal ?? stats.saldo)}
               </p>
-              <div className={`flex items-center gap-1.5 mt-2 text-xs ${stats.saldoTotal >= 0 ? 'text-primary-fixed-dim' : 'text-error/70'}`}>
+              <div className={`flex items-center gap-1.5 mt-1 text-xs ${stats.saldoTotal >= 0 ? 'text-primary-fixed-dim' : 'text-error/70'}`}>
                 <Icon name={stats.saldoTotal >= 0 ? 'trending_up' : 'trending_down'} className="text-sm" />
                 <span>{stats.saldoTotal >= 0 ? 'Positivo previsto' : 'Negativo previsto'}</span>
               </div>
             </div>
 
-            <div className="p-5 rounded-xl glass-panel border border-outline-variant/10">
-              <div className="flex justify-between items-start mb-2">
+            <div className="p-4 rounded-xl glass-panel border border-outline-variant/10">
+              <div className="flex justify-between items-start mb-1">
                 <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Receitas (Total)</span>
                 <Icon name="arrow_upward" className="text-primary-fixed text-sm" />
               </div>
-              <p className="font-headline font-bold text-2xl text-on-surface mb-2">
+              <p className="font-headline font-bold text-xl text-on-surface mb-1.5">
                 {loading ? '...' : formatCurrency(stats.receitasTotal ?? stats.receitas)}
               </p>
-              <div className="flex justify-between text-[11px] font-medium border-t border-outline-variant/10 pt-2">
+              <div className="flex justify-between text-[11px] font-medium border-t border-outline-variant/10 pt-1.5">
                 <span className="text-on-surface-variant">Recebido: <span className="text-primary-fixed">{loading ? '...' : formatCurrency(stats.receitas)}</span></span>
                 <span className="text-on-surface-variant">Pendente: <span className="text-on-surface">{loading ? '...' : formatCurrency(stats.receitasPendentes ?? 0)}</span></span>
               </div>
             </div>
 
-            <div className="p-5 rounded-xl glass-panel border border-outline-variant/10">
-              <div className="flex justify-between items-start mb-2">
+            <div className="p-4 rounded-xl glass-panel border border-outline-variant/10">
+              <div className="flex justify-between items-start mb-1">
                 <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Despesas (Total)</span>
                 <Icon name="arrow_downward" className="text-error text-sm" />
               </div>
-              <p className="font-headline font-bold text-2xl text-on-surface mb-2">
+              <p className="font-headline font-bold text-xl text-on-surface mb-1.5">
                 {loading ? '...' : formatCurrency(stats.despesasTotal ?? stats.despesas)}
               </p>
-              <div className="flex justify-between text-[11px] font-medium border-t border-outline-variant/10 pt-2">
+              <div className="flex justify-between text-[11px] font-medium border-t border-outline-variant/10 pt-1.5">
                 <span className="text-on-surface-variant">Pago: <span className="text-error">{loading ? '...' : formatCurrency(stats.despesas)}</span></span>
                 <span className="text-on-surface-variant">Pendente: <span className="text-on-surface">{loading ? '...' : formatCurrency(stats.despesasPendentes ?? 0)}</span></span>
               </div>
@@ -865,12 +904,12 @@ const Financeiro = ({ setTab, openTransaction }) => {
         </section>
 
         {/* ── View Tabs: Extrato / Metas ── */}
-        <div className="flex gap-2 mb-6">
+        <div className="flex gap-2 mb-4">
           {viewTabs.map((v) => (
             <button
               key={v}
               onClick={() => setActiveView(v)}
-              className={`flex items-center gap-2 px-5 py-2 rounded-full font-label text-[10px] uppercase tracking-widest transition-all ${
+              className={`flex items-center gap-1.5 px-4 py-1.5 rounded-full font-label text-[10px] uppercase tracking-widest transition-all ${
                 activeView === v
                   ? 'bg-primary-fixed text-on-primary font-bold shadow'
                   : 'bg-surface-container-high text-on-surface-variant hover:text-on-surface border border-outline-variant/20'
@@ -893,15 +932,15 @@ const Financeiro = ({ setTab, openTransaction }) => {
               transition={{ duration: 0.2 }}
             >
               {/* Filtros Avançados */}
-              <div className="space-y-4 mb-8">
+              <div className="space-y-2.5 mb-6">
                 {/* Linha 1: Tipo e Status */}
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex bg-surface-container-high/50 p-1 rounded-xl border border-outline-variant/10">
                     {filters.map((f) => (
                       <button
                         key={f}
                         onClick={() => setActiveFilter(f)}
-                        className={`px-4 py-1.5 rounded-lg font-label text-[10px] uppercase tracking-widest transition-all ${
+                        className={`px-3.5 py-1 rounded-lg font-label text-[10px] uppercase tracking-widest transition-all ${
                           activeFilter === f
                             ? 'bg-primary-fixed text-on-primary font-bold shadow-sm'
                             : 'text-on-surface-variant hover:text-on-surface'
@@ -917,7 +956,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                       <button
                         key={s}
                         onClick={() => setSelectedStatus(s)}
-                        className={`px-4 py-1.5 rounded-lg font-label text-[10px] uppercase tracking-widest transition-all ${
+                        className={`px-3.5 py-1 rounded-lg font-label text-[10px] uppercase tracking-widest transition-all ${
                           selectedStatus === s
                             ? 'bg-primary-fixed text-on-primary font-bold shadow-sm'
                             : 'text-on-surface-variant hover:text-on-surface'
@@ -930,7 +969,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                 </div>
 
                 {/* Linha 2: Período e Categoria */}
-                <div className="flex flex-wrap items-center gap-4">
+                <div className="flex flex-wrap items-center gap-2.5">
                   {/* Seletor de Período */}
                   <div className="flex items-center gap-2 bg-surface-container-low p-1.5 rounded-xl border border-outline-variant/10">
                     <Icon name="calendar_month" className="text-on-surface-variant text-sm ml-2" />
@@ -989,8 +1028,8 @@ const Financeiro = ({ setTab, openTransaction }) => {
 
               {/* Transações */}
               <section>
-                <div className="flex justify-between items-center mb-6">
-                  <h3 className="font-headline font-bold text-xl text-on-surface tracking-tight">
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="font-headline font-bold text-lg text-on-surface tracking-tight">
                     Histórico de Transações
                   </h3>
                   <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">
@@ -998,28 +1037,28 @@ const Financeiro = ({ setTab, openTransaction }) => {
                   </span>
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-1.5">
                   {loading ? (
-                    <div className="py-20 text-center">
+                    <div className="py-16 text-center">
                       <div className="w-8 h-8 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin mx-auto" />
                     </div>
                   ) : transactions.length > 0 ? (
                     transactions.map((t) => (
                       <div
                         key={t.id}
-                        className="group flex items-center justify-between p-4 bg-surface-container-low rounded-lg hover:bg-surface-container transition-colors"
+                        className="group flex items-center justify-between p-3 bg-surface-container-low rounded-lg hover:bg-surface-container transition-colors"
                       >
                         {/* Lado esquerdo — clicável para editar */}
                         <div
-                          className="flex items-center gap-4 flex-1 min-w-0 cursor-pointer"
+                          className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer"
                           onClick={() => openTransaction(t)}
                         >
-                          <div className={`w-10 h-10 flex items-center justify-center rounded-lg shrink-0 ${
+                          <div className={`w-9 h-9 flex items-center justify-center rounded-lg shrink-0 ${
                             t.tipo === 'RECEBER'
                               ? 'bg-primary-fixed/10 text-primary-fixed'
                               : 'bg-error/10 text-error'
                           }`}>
-                            <Icon name={t.categorias?.icone || (t.tipo === 'RECEBER' ? 'add_circle' : 'remove_circle')} className="text-[18px]" />
+                            <Icon name={t.categorias?.icone || (t.tipo === 'RECEBER' ? 'add_circle' : 'remove_circle')} className="text-[17px]" />
                           </div>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
@@ -1069,7 +1108,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                       </div>
                     ))
                   ) : (
-                    <div className="py-20 text-center bg-surface-container-low rounded-xl border border-dashed border-outline-variant/20">
+                    <div className="py-16 text-center bg-surface-container-low rounded-xl border border-dashed border-outline-variant/20">
                       <Icon name="history" className="text-on-surface-variant/40 text-4xl mb-4" />
                       <p className="text-on-surface-variant text-sm">Nenhuma transação encontrada.</p>
                     </div>
@@ -1188,6 +1227,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
       {pagamentoTx && (
         <ModalPagamento
           transacao={pagamentoTx}
+          contas={contas}
           onClose={() => setPagamentoTx(null)}
           onConfirm={handlePagamento}
           loading={loadingPagamento}
