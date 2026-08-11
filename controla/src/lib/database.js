@@ -122,14 +122,14 @@ export async function getContaSaldos(userId) {
 /**
  * Categorias
  */
-export async function getCategories(_userId, type) {
-  let query = supabase.from('categorias').select('*');
-  
+export async function getCategories(userId, type) {
+  let query = supabase.from('categorias').select('*').eq('user_id', userId);
+
   if (type) {
     const dbType = type === 'receita' || type === 'income' ? 'RECEITA' : 'DESPESA';
     query = query.eq('tipo', dbType);
   }
-  
+
   const { data, error } = await query.order('nome');
   if (error) throw error;
   return data ?? [];

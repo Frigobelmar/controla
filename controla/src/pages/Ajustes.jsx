@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../components/Icon';
 import GerenciarContas, { BancoBadge, BANCOS } from '../components/GerenciarContas';
+import ImportarPlanilha from '../components/ImportarPlanilha';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getUserPreferences, updateUserPreferences, getContaSaldos,
@@ -53,6 +54,8 @@ const Ajustes = () => {
   const [contaSaldos, setContaSaldos] = useState([]);
   const [loadingContas, setLoadingContas] = useState(false);
   const [isContasOpen, setIsContasOpen] = useState(false);
+
+  const importRef = useRef(null);
 
   const [whatsappConn, setWhatsappConn] = useState(null);
   const [loadingWhatsapp, setLoadingWhatsapp] = useState(true);
@@ -419,6 +422,42 @@ const Ajustes = () => {
               />
             </div>
 
+            {/* Dados: Importar Planilha */}
+            <div className="p-6 rounded-xl bg-surface-container-low">
+              <h3 className="font-headline font-bold text-on-surface mb-1">Importar Dados</h3>
+              <p className="text-on-surface-variant text-xs mb-5">
+                Traga gastos e receitas de uma planilha Excel para o Controla+.
+              </p>
+              <SettingRow
+                icon="upload_file"
+                label="Importar Planilha"
+                description="Arquivo .xlsx ou .csv com seus lançamentos"
+                action={
+                  <button
+                    onClick={() => importRef.current?.openFilePicker()}
+                    className="h-9 px-4 rounded-xl bg-primary-fixed text-on-primary font-bold text-[10px] uppercase tracking-widest flex items-center gap-1.5 hover:brightness-110 transition-all"
+                  >
+                    <Icon name="upload_file" className="text-sm" />
+                    Importar
+                  </button>
+                }
+              />
+              <SettingRow
+                icon="file_download"
+                label="Baixar Modelo de Planilha"
+                description="Modelo pronto com exemplos e instruções"
+                action={
+                  <button
+                    onClick={() => importRef.current?.downloadTemplate()}
+                    className="h-9 px-4 rounded-xl bg-surface-container-highest text-on-surface font-bold text-[10px] uppercase tracking-widest flex items-center gap-1.5 hover:bg-surface-container-high transition-all border border-outline-variant/20"
+                  >
+                    <Icon name="file_download" className="text-sm" />
+                    Baixar
+                  </button>
+                }
+              />
+            </div>
+
             {/* Preferências */}
             <div className="p-6 rounded-xl bg-surface-container-low">
               <h3 className="font-headline font-bold text-on-surface mb-1">Preferências</h3>
@@ -605,6 +644,8 @@ const Ajustes = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ImportarPlanilha ref={importRef} />
     </>
   );
 };
