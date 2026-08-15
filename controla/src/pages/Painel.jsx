@@ -1,7 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Icon from '../components/Icon';
 import { useAuth } from '../contexts/AuthContext';
 import { getSummaryStats, getUpcomingTransactions, getUpcomingEvents } from '../lib/database';
+import { useTransactionsRealtime } from '../hooks/useTransactionsRealtime';
 import { formatDate } from '../lib/utils';
 
 const today = new Date().toLocaleDateString('sv-SE');
@@ -26,26 +27,29 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
   const [events, setEvents]           = useState([]);
   const [loading, setLoading]         = useState(true);
 
-  useEffect(() => {
+  const load = useCallback(async ({ silent = false } = {}) => {
     if (!user) return;
-    async function load() {
-      try {
-        const [statsData, txData, evData] = await Promise.all([
-          getSummaryStats(user.id),
-          getUpcomingTransactions(user.id, 8),
-          getUpcomingEvents(user.id, 6),
-        ]);
-        setStats(statsData);
-        setTransactions(txData);
-        setEvents(evData);
-      } catch (err) {
-        console.error('Erro ao carregar painel:', err);
-      } finally {
-        setLoading(false);
-      }
+    if (!silent) setLoading(true);
+    try {
+      const [statsData, txData, evData] = await Promise.all([
+        getSummaryStats(user.id),
+        getUpcomingTransactions(user.id, 8),
+        getUpcomingEvents(user.id, 6),
+      ]);
+      setStats(statsData);
+      setTransactions(txData);
+      setEvents(evData);
+    } catch (err) {
+      console.error('Erro ao carregar painel:', err);
+    } finally {
+      if (!silent) setLoading(false);
     }
-    load();
   }, [user]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // Atualiza saldo e lançamentos em tempo real, sem precisar recarregar a página
+  useTransactionsRealtime(user?.id, () => load({ silent: true }));
 
   return (
     <main className="pt-24 pb-32 px-6 max-w-7xl mx-auto">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../components/Icon';
 import GerenciarCategorias from '../components/GerenciarCategorias';
@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getTransactions, getSummaryStats, getCategorySpending, recordPartialPayment, updateTransaction, getCategories, getContas, createConta } from '../lib/database';
 import ModalPagamento from '../components/ModalPagamento';
 import ImportarPlanilha from '../components/ImportarPlanilha';
+import { useTransactionsRealtime } from '../hooks/useTransactionsRealtime';
 import { formatDate } from '../lib/utils';
 
 const filters = ['Todos', 'Receitas', 'Despesas'];
@@ -111,54 +112,57 @@ const Financeiro = ({ setTab, openTransaction }) => {
   const [customDates, setCustomDates] = useState({ start: '', end: '' });
   const [allCategories, setAllCategories] = useState([]);
 
-  useEffect(() => {
-    async function loadData() {
-      if (!user) return;
-      setLoading(true);
-      try {
-        let startDate = null;
-        let endDate = null;
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!user) return;
+    if (!silent) setLoading(true);
+    try {
+      let startDate = null;
+      let endDate = null;
 
-        if (periodType === 'Mês') {
-          const start = new Date();
-          start.setDate(1);
-          startDate = start.toISOString().split('T')[0];
-        } else if (periodType === '7dias') {
-          const start = new Date();
-          start.setDate(start.getDate() - 7);
-          startDate = start.toISOString().split('T')[0];
-        } else if (periodType === '30dias') {
-          const start = new Date();
-          start.setDate(start.getDate() - 30);
-          startDate = start.toISOString().split('T')[0];
-        } else if (periodType === 'Custom') {
-          startDate = customDates.start;
-          endDate = customDates.end;
-        }
-
-        const [txData, statsData, catsData] = await Promise.all([
-          getTransactions(user.id, { 
-            type: activeFilter,
-            status: selectedStatus,
-            categoryId: selectedCategory === 'Todos' ? null : selectedCategory,
-            startDate,
-            endDate
-          }),
-          getSummaryStats(user.id),
-          getCategories(user.id)
-        ]);
-
-        setTransactions(txData);
-        setStats(statsData);
-        setAllCategories(catsData);
-      } catch (err) {
-        console.error('Erro ao carregar dados financeiros:', err);
-      } finally {
-        setLoading(false);
+      if (periodType === 'Mês') {
+        const start = new Date();
+        start.setDate(1);
+        startDate = start.toISOString().split('T')[0];
+      } else if (periodType === '7dias') {
+        const start = new Date();
+        start.setDate(start.getDate() - 7);
+        startDate = start.toISOString().split('T')[0];
+      } else if (periodType === '30dias') {
+        const start = new Date();
+        start.setDate(start.getDate() - 30);
+        startDate = start.toISOString().split('T')[0];
+      } else if (periodType === 'Custom') {
+        startDate = customDates.start;
+        endDate = customDates.end;
       }
+
+      const [txData, statsData, catsData] = await Promise.all([
+        getTransactions(user.id, {
+          type: activeFilter,
+          status: selectedStatus,
+          categoryId: selectedCategory === 'Todos' ? null : selectedCategory,
+          startDate,
+          endDate
+        }),
+        getSummaryStats(user.id),
+        getCategories(user.id)
+      ]);
+
+      setTransactions(txData);
+      setStats(statsData);
+      setAllCategories(catsData);
+    } catch (err) {
+      console.error('Erro ao carregar dados financeiros:', err);
+    } finally {
+      if (!silent) setLoading(false);
     }
-    loadData();
   }, [user, activeFilter, selectedStatus, selectedCategory, periodType, customDates]);
+
+  useEffect(() => { loadData(); }, [loadData]);
+
+  // Atualiza em tempo real quando um lançamento é criado, editado ou excluído
+  // (por este dispositivo, outra aba, ou o Agente IA no WhatsApp) — sem piscar a tela.
+  useTransactionsRealtime(user?.id, () => loadData({ silent: true }));
 
   const contasInitRef = useRef(null);
 
