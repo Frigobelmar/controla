@@ -8,25 +8,25 @@ import { BANK_LOGOS, svgToDataUri } from '../lib/bankLogos';
 // ── Bancos brasileiros com logos oficiais ─────────────────────────────────
 export const BANCOS = [
   { codigo: 'CARTEIRA', nome: 'Carteira',             cor: '#6B7280', logoKey: 'CARTEIRA', tipo: 'CARTEIRA' },
-  { codigo: '341',      nome: 'Itaú',                 cor: '#EC7000', logoKey: 'ITAU',         tipo: 'CORRENTE' },
-  { codigo: '237',      nome: 'Bradesco',              cor: '#CC0000', logoKey: 'BRADESCO',     tipo: 'CORRENTE' },
-  { codigo: '001',      nome: 'Banco do Brasil',       cor: '#F9D000', logoKey: 'BANCO_BRASIL', tipo: 'CORRENTE' },
-  { codigo: '104',      nome: 'Caixa Econômica',       cor: '#005CA9', logoKey: 'CAIXA',        tipo: 'CORRENTE' },
-  { codigo: '033',      nome: 'Santander',             cor: '#EC0000', logoKey: 'SANTANDER',    tipo: 'CORRENTE' },
-  { codigo: '260',      nome: 'Nubank',                cor: '#820AD1', logoKey: 'NUBANK',       tipo: 'CORRENTE' },
-  { codigo: '077',      nome: 'Inter',                 cor: '#FF7A00', logoKey: 'INTER',        tipo: 'CORRENTE' },
-  { codigo: '336',      nome: 'C6 Bank',               cor: '#242424', logoKey: 'C6BANK',       tipo: 'CORRENTE' },
-  { codigo: '212',      nome: 'Banco Original',        cor: '#00A651', logoKey: 'ORIGINAL',     tipo: 'CORRENTE' },
-  { codigo: '756',      nome: 'Sicoob',                cor: '#005B2B', logoKey: 'SICOOB',       tipo: 'CORRENTE' },
-  { codigo: '748',      nome: 'Sicredi',               cor: '#00A859', logoKey: 'SICREDI',      tipo: 'CORRENTE' },
-  { codigo: '380',      nome: 'PicPay',                cor: '#11C76F', logoKey: 'PICPAY',       tipo: 'CORRENTE' },
-  { codigo: '290',      nome: 'PagBank',               cor: '#05A357', logoKey: 'PAGBANK',      tipo: 'CORRENTE' },
+  { codigo: '341',      nome: 'Itaú',                 cor: '#EC7000', logoKey: 'ITAU',         tipo: 'CONTA_CORRENTE' },
+  { codigo: '237',      nome: 'Bradesco',              cor: '#CC0000', logoKey: 'BRADESCO',     tipo: 'CONTA_CORRENTE' },
+  { codigo: '001',      nome: 'Banco do Brasil',       cor: '#F9D000', logoKey: 'BANCO_BRASIL', tipo: 'CONTA_CORRENTE' },
+  { codigo: '104',      nome: 'Caixa Econômica',       cor: '#005CA9', logoKey: 'CAIXA',        tipo: 'CONTA_CORRENTE' },
+  { codigo: '033',      nome: 'Santander',             cor: '#EC0000', logoKey: 'SANTANDER',    tipo: 'CONTA_CORRENTE' },
+  { codigo: '260',      nome: 'Nubank',                cor: '#820AD1', logoKey: 'NUBANK',       tipo: 'CONTA_CORRENTE' },
+  { codigo: '077',      nome: 'Inter',                 cor: '#FF7A00', logoKey: 'INTER',        tipo: 'CONTA_CORRENTE' },
+  { codigo: '336',      nome: 'C6 Bank',               cor: '#242424', logoKey: 'C6BANK',       tipo: 'CONTA_CORRENTE' },
+  { codigo: '212',      nome: 'Banco Original',        cor: '#00A651', logoKey: 'ORIGINAL',     tipo: 'CONTA_CORRENTE' },
+  { codigo: '756',      nome: 'Sicoob',                cor: '#005B2B', logoKey: 'SICOOB',       tipo: 'CONTA_CORRENTE' },
+  { codigo: '748',      nome: 'Sicredi',               cor: '#00A859', logoKey: 'SICREDI',      tipo: 'CONTA_CORRENTE' },
+  { codigo: '380',      nome: 'PicPay',                cor: '#11C76F', logoKey: 'PICPAY',       tipo: 'CONTA_CORRENTE' },
+  { codigo: '290',      nome: 'PagBank',               cor: '#05A357', logoKey: 'PAGBANK',      tipo: 'CONTA_CORRENTE' },
   { codigo: 'XP',       nome: 'XP Investimentos',      cor: '#1A1A1A', logoKey: 'XP',           tipo: 'INVESTIMENTO' },
-  { codigo: 'OUTRO',    nome: 'Outro Banco',           cor: '#64748B', logoKey: null,           tipo: 'CORRENTE' },
+  { codigo: 'OUTRO',    nome: 'Outro Banco',           cor: '#64748B', logoKey: null,           tipo: 'CONTA_CORRENTE' },
 ];
 
 const TIPOS_CONTA = [
-  { id: 'CORRENTE',     label: 'Conta Corrente' },
+  { id: 'CONTA_CORRENTE',     label: 'Conta Corrente' },
   { id: 'POUPANCA',     label: 'Poupança' },
   { id: 'INVESTIMENTO', label: 'Investimento' },
   { id: 'CARTEIRA',     label: 'Carteira' },
@@ -88,7 +88,7 @@ const GerenciarContas = ({ onClose, onContasChange }) => {
   const [bancoSelecionado, setBancoSelecionado] = useState(null);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [nomeConta, setNomeConta] = useState('');
-  const [tipoConta, setTipoConta] = useState('CORRENTE');
+  const [tipoConta, setTipoConta] = useState('CONTA_CORRENTE');
   const [agencia, setAgencia] = useState('');
   const [numeroConta, setNumeroConta] = useState('');
   const [saldoInicial, setSaldoInicial] = useState('');
@@ -154,7 +154,7 @@ const GerenciarContas = ({ onClose, onContasChange }) => {
     setBancoBusca('');
     setBancoSelecionado(null);
     setNomeConta('');
-    setTipoConta('CORRENTE');
+    setTipoConta('CONTA_CORRENTE');
     setAgencia('');
     setNumeroConta('');
     setSaldoInicial('');

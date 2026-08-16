@@ -55,7 +55,7 @@ export async function createConta(userId, conta) {
     .insert([{
       user_id:      userId,
       nome:         conta.nome,
-      tipo:         conta.tipo || 'CORRENTE',
+      tipo:         conta.tipo || 'CONTA_CORRENTE',
       banco_nome:   conta.banco_nome || null,
       banco_codigo: conta.banco_codigo || null,
       banco_cor:    conta.banco_cor || null,
