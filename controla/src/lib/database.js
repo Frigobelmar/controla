@@ -78,6 +78,16 @@ export async function deleteConta(id) {
   if (error) throw error;
 }
 
+export async function updateConta(id, updates) {
+  const { data, error } = await supabase
+    .from('contas_bancarias')
+    .update(updates)
+    .eq('id', id)
+    .select();
+  if (error) throw error;
+  return data[0];
+}
+
 export async function setContaPadrao(userId, id) {
   await supabase
     .from('contas_bancarias')
@@ -389,6 +399,9 @@ export async function getTransactions(userId, options = {}) {
   }
   if (options.status && options.status !== 'Todos') {
     query = query.eq('status', options.status.toUpperCase());
+  }
+  if (options.contaId) {
+    query = query.eq('conta_id', options.contaId);
   }
 
   const { data, error } = await query;

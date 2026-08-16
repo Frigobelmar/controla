@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Icon from '../components/Icon';
 import GerenciarContas, { BancoBadge, BANCOS } from '../components/GerenciarContas';
+import ExtratoConta from '../components/ExtratoConta';
 import ImportarPlanilha from '../components/ImportarPlanilha';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -54,6 +55,7 @@ const Ajustes = () => {
   const [contaSaldos, setContaSaldos] = useState([]);
   const [loadingContas, setLoadingContas] = useState(false);
   const [isContasOpen, setIsContasOpen] = useState(false);
+  const [extratoConta, setExtratoConta] = useState(null);
 
   const importRef = useRef(null);
 
@@ -282,10 +284,12 @@ const Ajustes = () => {
               ) : (
                 <div className="space-y-2">
                   {contaSaldos.map(conta => (
-                    <div
+                    <button
                       key={conta.id}
-                      className={`flex items-center gap-3 p-3 rounded-xl ${
-                        conta.padrao ? 'bg-primary-fixed/10' : 'bg-surface-container'
+                      onClick={() => setExtratoConta(conta)}
+                      title="Ver extrato da conta"
+                      className={`w-full flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
+                        conta.padrao ? 'bg-primary-fixed/10 hover:bg-primary-fixed/15' : 'bg-surface-container hover:bg-surface-container-high'
                       }`}
                     >
                       <BancoBadge
@@ -306,7 +310,8 @@ const Ajustes = () => {
                       <p className={`font-headline font-bold text-sm flex-shrink-0 ${conta.saldo >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
                         {formatCurrency(conta.saldo)}
                       </p>
-                    </div>
+                      <Icon name="chevron_right" className="text-on-surface-variant text-base flex-shrink-0" />
+                    </button>
                   ))}
 
                   <button
@@ -646,6 +651,16 @@ const Ajustes = () => {
       </AnimatePresence>
 
       <ImportarPlanilha ref={importRef} />
+
+      <AnimatePresence>
+        {extratoConta && (
+          <ExtratoConta
+            conta={extratoConta}
+            onClose={() => setExtratoConta(null)}
+            onUpdated={loadContas}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 };

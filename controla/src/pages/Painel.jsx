@@ -61,12 +61,12 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
             <div className="absolute top-0 right-0 w-64 h-64 bg-primary-fixed/5 rounded-full blur-3xl -mr-20 -mt-20" />
             <p className="font-label text-xs uppercase tracking-[0.2em] text-on-surface-variant mb-2">Saldo Total</p>
             <h2 className="font-headline font-extrabold text-on-surface tracking-[-0.04em] mb-4 text-4xl md:text-5xl">
-              <span className="text-primary-fixed text-glow">
-                {loading ? '...' : formatCurrency(stats.saldo)}
+              <span className={`text-glow ${stats.saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+                {loading ? '...' : formatCurrency(stats.saldoTotal ?? stats.saldo)}
               </span>
             </h2>
-            <div className="flex items-center gap-2 text-primary-fixed-dim text-sm font-medium">
-              <Icon name="trending_up" className="text-sm" />
+            <div className={`flex items-center gap-2 text-sm font-medium ${stats.saldoTotal >= 0 ? 'text-primary-fixed-dim' : 'text-error/70'}`}>
+              <Icon name={stats.saldoTotal >= 0 ? 'trending_up' : 'trending_down'} className="text-sm" />
               <span>Mês atual · {new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
             </div>
           </div>
@@ -76,8 +76,8 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
                 <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Receitas</span>
                 <Icon name="arrow_upward" className="text-primary-fixed" />
               </div>
-              <p className="font-headline font-bold text-2xl text-on-surface">
-                {loading ? '...' : formatCurrency(stats.receitas)}
+              <p className="font-headline font-bold text-2xl text-primary-fixed">
+                {loading ? '...' : formatCurrency(stats.receitasTotal ?? stats.receitas)}
               </p>
             </div>
             <div className="p-6 rounded-xl glass-panel">
@@ -85,8 +85,8 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
                 <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Despesas</span>
                 <Icon name="arrow_downward" className="text-error" />
               </div>
-              <p className="font-headline font-bold text-2xl text-on-surface">
-                {loading ? '...' : formatCurrency(stats.despesas)}
+              <p className="font-headline font-bold text-2xl text-error">
+                {loading ? '...' : formatCurrency(stats.despesasTotal ?? stats.despesas)}
               </p>
             </div>
           </div>
