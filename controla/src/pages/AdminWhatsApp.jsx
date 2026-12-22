@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Icon from '../components/Icon';
 import {
   getWhatsappAdminConfig, salvarWhatsappAdminConfig, testarWhatsapp, funcaoAusente, acessoNegado,
-  conectarWhatsappQr, statusWhatsappQr, desconectarWhatsappQr, registrarWebhookWhatsapp,
+  conectarWhatsappQr, statusWhatsappQr, desconectarWhatsappQr, registrarWebhookWhatsapp, testarBotoesWhatsapp,
 } from '../lib/admin';
 
 const inputCls = 'w-full h-12 bg-surface-container border border-transparent rounded-2xl px-4 text-on-surface outline-none focus:border-primary-fixed transition-colors';
@@ -31,6 +31,8 @@ const AdminWhatsApp = () => {
   const [msg, setMsg] = useState(null);     // { tipo: 'ok' | 'erro', texto }
   const [teste, setTeste] = useState(null); // { ok, detalhe, status }
   const [copiado, setCopiado] = useState(false);
+  const [testandoBotoes, setTestandoBotoes] = useState(false);
+  const [testeBotoes, setTesteBotoes] = useState(null); // { erro } | { resultados: [{ formato, ok, status, detalhe }] }
   const [conexao, setConexao] = useState(null);   // { estado, qrcode, paircode, numero, nome } da instância na UazAPI
   const [conexaoErro, setConexaoErro] = useState('');
   const [conectando, setConectando] = useState(false); // chamada em andamento
@@ -134,6 +136,13 @@ const AdminWhatsApp = () => {
     } finally {
       setTestando(false);
     }
+  };
+
+  const testarBotoes = async () => {
+    setTestandoBotoes(true); setTesteBotoes(null);
+    try { setTesteBotoes(await testarBotoesWhatsapp(numeroTeste)); }
+    catch (err) { setTesteBotoes({ erro: err.message }); }
+    finally { setTestandoBotoes(false); }
   };
 
   const urlEntrada = cfg ? `${window.location.origin}/api/whatsapp?s=${cfg.segredo}` : '';
@@ -353,6 +362,28 @@ const AdminWhatsApp = () => {
               : <p className="text-error font-semibold flex items-start gap-2"><Icon name="error" style={{ fontSize: 20 }} /><span>Falhou{teste.status ? ` (HTTP ${teste.status})` : ''}: {teste.detalhe || 'erro desconhecido'}</span></p>}
           </div>
         )}
+
+        <div className="mt-5 pt-4 border-t border-surface-container-highest">
+          <h4 className="font-semibold text-sm">Testar botões e menu</h4>
+          <p className="text-xs text-on-surface-variant mt-1">
+            Envia 3 mensagens (botões, botões no formato antigo e menu em lista) para o número acima e mostra a resposta do servidor de cada uma.
+            Confira no celular quais aparecem com os botões.
+          </p>
+          <button disabled={testandoBotoes || salvando} onClick={testarBotoes}
+            className="mt-3 h-11 px-5 rounded-2xl bg-surface-container text-on-surface text-sm font-semibold flex items-center gap-2 active:scale-[0.98] transition disabled:opacity-60">
+            <Icon name="smart_button" style={{ fontSize: 20 }} /> {testandoBotoes ? 'Enviando…' : 'Enviar teste de botões'}
+          </button>
+          {testeBotoes?.erro && <p role="alert" className="text-xs text-error mt-3">{testeBotoes.erro}</p>}
+          {testeBotoes?.resultados && (
+            <ul className="mt-3 grid gap-2" role="status">
+              {testeBotoes.resultados.map((r) => (
+                <li key={r.formato} className={`rounded-2xl p-3 text-xs ${r.ok ? 'bg-success/10 text-success' : 'bg-error/10 text-error'}`}>
+                  <b>{r.formato}</b>: {r.ok ? 'o servidor aceitou o envio' : `recusado${r.status ? ` (HTTP ${r.status})` : ''} — ${r.detalhe || 'erro desconhecido'}`}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </section>
     </div>
   );

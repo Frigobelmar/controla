@@ -6,6 +6,7 @@
 //     ← chamado pelo app após salvar lançamentos: avisa o usuário no WhatsApp e pergunta a categoria.
 //  3) POST /api/whatsapp  { acao: 'teste', numero } + Authorization (só administrador)
 //     ← botão "Enviar mensagem de teste" do painel.
+//     { acao: 'teste_botoes', numero }: manda os 3 formatos de botão/menu e mostra o resultado de cada um.
 //  4) POST /api/whatsapp  { acao: 'qr_conectar' | 'qr_status' | 'qr_desconectar' | 'registrar_webhook' } + Authorization (só administrador)
 //     ← conexão do número por QR Code e registro automático do webhook de entrada, no painel.
 //
@@ -17,7 +18,7 @@ import { resolverIA, conversar, mensagemDeErro, MAX_MENSAGENS, MAX_CHARS_MENSAGE
 import {
   soDigitos, segredoConfere, variantesTelefone, enviarTexto, urlDeEnvio,
   extrairMensagem, montarAvisoLancamentos, montarAvisoImportacao, prepararHistorico, baixarMidia,
-  chamarUazapi, lerInstancia, rotasUazapi, corpoWebhook, escolherBotoes, RODAPE_BOTOES,
+  chamarUazapi, lerInstancia, rotasUazapi, corpoWebhook, escolherBotoes, RODAPE_BOTOES, transcreverAudio, testarInterativos,
 } from '../src/lib/whatsappCore.js';
 
 export const config = { maxDuration: 60 };
@@ -29,6 +30,7 @@ const ATALHOS_BOTOES = {
   editar_lancamento: 'Quero editar o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Pergunte o que devo alterar (valor, descrição, data, categoria, status ou forma de pagamento) e só altere depois da minha resposta.',
   excluir_lancamento: 'Quero excluir o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Mostre o que será apagado e peça minha confirmação antes de excluir.',
   criar_categoria: 'Quero criar uma categoria nova para o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Pergunte o nome da categoria (sugira 2 ou 3) e, quando eu responder, crie e aplique no lançamento.',
+  escolher_categoria: 'Quero escolher a categoria do lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Liste as minhas categorias do tipo certo para eu escolher.',
   confirmar_sim: 'Sim, pode confirmar.',
   confirmar_nao: 'Não, cancele. Não faça a alteração.',
   ver_resumo: 'Me mostre o resumo financeiro do mês atual: receitas, despesas, saldo e o que vence nos próximos dias.',
@@ -96,7 +98,7 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
 
   // descarta mensagem repetida ANTES de rodar o agente (a UazAPI pode reentregar o webhook)
   // toque nos botões enviados junto das respostas: vira um pedido claro para o agente
-  const texto = (ATALHOS_BOTOES[msg.opcaoId] ?? msg.texto).slice(0, MAX_CHARS_MENSAGEM);
+  let texto = (ATALHOS_BOTOES[msg.opcaoId] ?? msg.texto).slice(0, MAX_CHARS_MENSAGEM);
   const textoMemoria = midia ? `📎 [arquivo enviado: ${midia.rotulo}] ${texto}`.trim() : texto; // o arquivo em si não fica guardado
   const agora = new Date().toISOString();
   const { error: dupErro } = await adm.from('whatsapp_mensagens').insert([{ user_id: uid, role: 'user', content: textoMemoria, msg_id: msg.msgId, created_at: agora }]);
@@ -111,7 +113,18 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
   if (!ia.podeUsar) { await responder('⚠️ O Agente IA não está liberado para a sua conta no momento.'); return res.status(200).json({ ok: true }); }
 
   let anexo = null;
-  if (midia) {
+  if (midia?.audio) {
+    // áudio vira texto (Gemini do agente de IA ou transcrição da caixa de entrada) e segue o fluxo normal de mensagem
+    const chaveGemini = ia.provider === 'gemini' ? ia.chave : ia.alternativa?.provider === 'gemini' ? ia.alternativa.chave : null;
+    const tr = await transcreverAudio(cfg, msg.idsMidia, chaveGemini);
+    if (!tr.ok) {
+      await responder(tr.motivo === 'grande' ? '⚠️ Esse áudio é grande demais. Mande um mais curto ou escreva o pagamento.'
+        : '⚠️ Não consegui entender o áudio. Tente gravar de novo (mais perto e sem ruído) ou escreva o pagamento (ex.: _paguei 50 no mercado_).');
+      return res.status(200).json({ ok: true, midia: 'audio_sem_transcricao' });
+    }
+    texto = `🎤 ${tr.texto}`;
+    await adm.from('whatsapp_mensagens').update({ content: texto }).eq('user_id', uid).eq('msg_id', msg.msgId); // a memória guarda o que foi dito, não "arquivo enviado"
+  } else if (midia) {
     const arq = await baixarMidia(cfg, msg.idsMidia);
     if (!arq.ok) {
       await responder(arq.motivo === 'grande' ? '⚠️ Esse arquivo é grande demais (máximo ~5 MB). Envie uma foto menor ou digite o pagamento.'
@@ -143,11 +156,11 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
   }
 
   // botões escolhidos pelo agente (linha [[botoes: ...]] sai do texto); sem escolha, o padrão do contexto
-  const { texto: textoFinal, botoes } = escolherBotoes(resposta, { falhou, registrou: registrados.length > 0 });
+  const { texto: textoFinal, botoes, lista } = escolherBotoes(resposta, { falhou, registrou: registrados.length > 0 });
   // a memória guarda quais lançamentos acabaram de ser criados, para "Editar/Excluir/Criar categoria" saberem a quem se referem
   const ref = registrados.length ? `\n[ref: tabela ${registrados[0].tabela} | lançamentos ${registrados.flatMap((r) => r.ids).join(',')} | tipo: ${registrados[0].tipo}]` : '';
   await adm.from('whatsapp_mensagens').insert([{ user_id: uid, role: 'assistant', content: textoFinal + ref }]);
-  const envio = await responder(textoFinal, botoes ? { botoes, rodape: RODAPE_BOTOES } : undefined);
+  const envio = await responder(textoFinal, botoes || lista ? { botoes, lista, rodape: RODAPE_BOTOES } : undefined);
   return res.status(200).json({ ok: true, enviado: envio.ok });
 }
 
@@ -160,7 +173,7 @@ async function acaoDoApp({ req, res, url, anon, adm, cfg }) {
   const uid = auth.user.id;
   const body = corpoJson(req);
 
-  if (['teste', 'qr_conectar', 'qr_status', 'qr_desconectar', 'registrar_webhook'].includes(body.acao)) {
+  if (['teste', 'teste_botoes', 'qr_conectar', 'qr_status', 'qr_desconectar', 'registrar_webhook'].includes(body.acao)) {
     const { data: ehAdmin } = await sb.rpc('is_admin');
     if (ehAdmin !== true) return res.status(403).json({ error: 'Somente administradores.' });
   }
@@ -190,7 +203,7 @@ async function acaoDoApp({ req, res, url, anon, adm, cfg }) {
     return res.status(200).json({ ok: r.ok, status: r.status, detalhe: r.detalhe });
   }
 
-  if (body.acao === 'teste') {
+  if (body.acao === 'teste' || body.acao === 'teste_botoes') {
     if (!urlDeEnvio(cfg.url_envio, cfg.inbox_id) || !cfg.token) return res.status(200).json({ ok: false, detalhe: 'Cadastre e salve a URL do webhook e o token antes de testar.' });
     let numero = soDigitos(body.numero);
     if (!numero) {
@@ -199,6 +212,10 @@ async function acaoDoApp({ req, res, url, anon, adm, cfg }) {
     }
     if (numero.length === 10 || numero.length === 11) numero = `55${numero}`;
     if (numero.length < 12) return res.status(200).json({ ok: false, detalhe: 'Informe o número de destino (com DDD) ou conecte o seu WhatsApp em Ajustes.' });
+    if (body.acao === 'teste_botoes') {
+      const resultados = await testarInterativos(cfg, numero);
+      return res.status(200).json({ ok: resultados.every((x) => x.ok), resultados, numero_final: numero.slice(-4) });
+    }
     const r = await enviarTexto(cfg, numero, '✅ *Controla+ conectado!*\nO agente do WhatsApp já pode enviar mensagens para você. 🎉');
     return res.status(200).json({ ok: r.ok, status: r.status, detalhe: r.detalhe, numero_final: numero.slice(-4) });
   }

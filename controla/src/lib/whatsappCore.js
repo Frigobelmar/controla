@@ -65,49 +65,92 @@ export const corpoWebhook = (cfg, url) => (cfg?.inbox_id
 export const BOTOES = {
   novo: { id: 'novo_lancamento', title: '➕ Novo lançamento' },
   resumo: { id: 'ver_resumo', title: '📊 Ver resumo' },
-  editar: { id: 'editar_lancamento', title: '✏️ Editar' },
+  editar: { id: 'editar_lancamento', title: '✏️ Alterar' },
   excluir: { id: 'excluir_lancamento', title: '🗑️ Excluir' },
-  categoria: { id: 'criar_categoria', title: '➕ Criar categoria' },
+  categoria: { id: 'escolher_categoria', title: '🏷️ Categoria' },
+  criar: { id: 'criar_categoria', title: '➕ Criar categoria' },
   sim: { id: 'confirmar_sim', title: '✅ Sim' },
   nao: { id: 'confirmar_nao', title: '❌ Não' },
 };
 
+const ultimaOcorrencia = (texto, re) => [...texto.matchAll(re)].pop();
+
 /**
- * O agente escolhe os botões numa linha final `[[botoes: editar, excluir, categoria]]` (invisível ao usuário).
- * Devolve { texto: resposta sem a linha, botoes: [...] | undefined }. Sem a linha: após um lançamento, editar/excluir/novo;
- * resposta que termina em pergunta ou erro: sem botões; demais: novo lançamento / ver resumo.
+ * O agente escolhe o menu com linhas invisíveis ao usuário, em qualquer ponto da resposta:
+ *   [[botoes: editar, categoria, excluir]]   → até 3 botões
+ *   [[categorias: Alimentação; Transporte]]  → menu em lista com as categorias (+ "Nova categoria")
+ * E o modelo às vezes copia a linha "[ref: ...]" do histórico: também é removida.
+ * Devolve { texto, botoes?, lista? }. Sem linha: após um lançamento, alterar/categoria/excluir; resposta que termina em
+ * pergunta ou erro: sem botões; demais: novo lançamento / ver resumo.
  */
 export function escolherBotoes(resposta, { falhou = false, registrou = false } = {}) {
-  const re = /\n?\s*\[\[\s*botoes\s*:([^\]]*)\]\]\s*$/i;
-  const m = String(resposta ?? '').match(re);
-  const texto = String(resposta ?? '').replace(re, '').trimEnd();
-  if (falhou) return { texto, botoes: undefined };
-  if (m) {
-    const lista = [...new Set(m[1].split(/[\s,;]+/).map((k) => k.trim().toLowerCase()).filter((k) => BOTOES[k]))].slice(0, 3);
-    return { texto, botoes: lista.length ? lista.map((k) => BOTOES[k]) : undefined };
+  const bruto = String(resposta ?? '');
+  const mb = ultimaOcorrencia(bruto, /\[\[\s*botoes\s*:([^\]]*)\]\]/gi);
+  const mc = ultimaOcorrencia(bruto, /\[\[\s*categorias\s*:([^\]]*)\]\]/gi);
+  const texto = bruto.replace(/\s*\[\[[^\]]*\]\]/g, '').replace(/\s*\[ref:[^\]]*\]/gi, '').trim();
+  if (falhou) return { texto };
+  if (mc) {
+    const nomes = [...new Set(mc[1].split(/[;\n]+/).map((n) => n.replace(/[|[\]]/g, ' ').trim()).filter(Boolean))].slice(0, 9);
+    if (nomes.length) {
+      return { texto, lista: { botao: '🏷️ Categorias', itens: [...nomes.map((n, i) => ({ id: `cat_${i}`, title: n.slice(0, 24) })), { id: BOTOES.criar.id, title: '➕ Nova categoria' }] } };
+    }
   }
-  if (registrou) return { texto, botoes: [BOTOES.editar, BOTOES.excluir, BOTOES.novo] };
-  if (/[?？]\s*$/.test(texto)) return { texto, botoes: undefined };
+  if (mb) {
+    const ks = [...new Set(mb[1].split(/[\s,;]+/).map((k) => k.trim().toLowerCase()).filter((k) => BOTOES[k]))].slice(0, 3);
+    return { texto, botoes: ks.length ? ks.map((k) => BOTOES[k]) : undefined };
+  }
+  if (registrou) return { texto, botoes: [BOTOES.editar, BOTOES.categoria, BOTOES.excluir] };
+  if (/[?？]\s*$/.test(texto)) return { texto };
   return { texto, botoes: [BOTOES.novo, BOTOES.resumo] };
 }
 export const RODAPE_BOTOES = 'CONTROLE+ · Finanças Familiares 💰';
 const LIMITE_TEXTO_BOTOES = 1000; // o WhatsApp corta o corpo de mensagens com botões em ~1024 caracteres
 
 /**
- * Envia um texto. Com `botoes` (só no formato novo) envia como mensagem interativa; se o servidor recusar
- * (ou o texto for longo demais), cai para texto simples, para a resposta nunca se perder.
- * Devolve { ok, status, detalhe } — nunca lança.
+ * Envia um texto. Com `botoes` ou `lista` (só no formato novo) tenta a mensagem interativa — em modo síncrono, para o erro
+ * voltar na hora —, depois os botões no formato antigo (legacy) e por fim texto simples (com as opções escritas, no caso da
+ * lista): a resposta nunca se perde. Devolve { ok, status, detalhe, formato } — nunca lança.
  */
-export async function enviarTexto(cfg, numero, texto, { botoes, rodape } = {}) {
+export async function enviarTexto(cfg, numero, texto, { botoes, rodape, lista } = {}) {
   const url = urlDeEnvio(cfg?.url_envio, cfg?.inbox_id);
   if (!url || !cfg?.token) return { ok: false, status: 0, detalhe: 'Webhook de envio ou token não configurados.' };
   const dest = soDigitos(numero), msg = String(texto).slice(0, 3800);
-  if (cfg.inbox_id && botoes?.length && msg.length <= LIMITE_TEXTO_BOTOES) {
-    const r = await postarMensagem(cfg, url, { to: dest, type: 'buttons', text: msg, ...(rodape ? { footer: rodape } : {}), choices: botoes });
-    if (r.ok) return r;
-    console.error('[whatsapp] botões recusados, reenviando como texto:', r.status, r.detalhe?.slice(0, 120));
+  const interativo = lista?.itens?.length || botoes?.length;
+  if (cfg.inbox_id && interativo && msg.length <= LIMITE_TEXTO_BOTOES) {
+    const base = { to: dest, text: msg, ...(rodape ? { footer: rodape } : {}), options: { async: false } };
+    const tentativas = lista?.itens?.length
+      ? [['lista', { ...base, type: 'list', button_text: lista.botao, choices: lista.itens }]]
+      : [['botoes', { ...base, type: 'buttons', choices: botoes }], ['botoes_legacy', { ...base, type: 'buttons', legacy: true, choices: botoes }]];
+    for (const [formato, corpo] of tentativas) {
+      const r = await postarMensagem(cfg, url, corpo);
+      if (r.ok) return { ...r, formato };
+      console.error(`[whatsapp] ${formato} recusado:`, r.status, String(r.detalhe).slice(0, 160));
+    }
   }
-  return postarMensagem(cfg, url, cfg.inbox_id ? { to: dest, type: 'text', text: msg } : { number: dest, text: msg });
+  const plano = lista?.itens?.length ? `${msg}\n\n${lista.itens.map((i) => `• ${i.title}`).join('\n')}`.slice(0, 3800) : msg;
+  const r = await postarMensagem(cfg, url, cfg.inbox_id ? { to: dest, type: 'text', text: plano } : { number: dest, text: plano });
+  return { ...r, formato: 'texto' };
+}
+
+/** Diagnóstico do painel: envia os 3 formatos interativos, um por um (síncrono), e devolve o resultado de cada um. */
+export async function testarInterativos(cfg, numero) {
+  const url = urlDeEnvio(cfg?.url_envio, cfg?.inbox_id);
+  if (!cfg?.inbox_id) return [{ formato: 'todos', ok: false, status: 0, detalhe: 'Preencha o ID da caixa de entrada (formato novo): os botões só existem nele.' }];
+  const dest = soDigitos(numero);
+  const base = { to: dest, footer: RODAPE_BOTOES, options: { async: false } };
+  const opcoes = [BOTOES.editar, BOTOES.categoria, BOTOES.excluir];
+  const casos = [
+    ['Botões', { ...base, type: 'buttons', text: '🧪 Teste 1 de 3 — botões\nVocê vê os botões abaixo?', choices: opcoes }],
+    ['Botões (formato antigo)', { ...base, type: 'buttons', legacy: true, text: '🧪 Teste 2 de 3 — botões (formato antigo)\nVocê vê os botões abaixo?', choices: opcoes }],
+    ['Menu em lista', { ...base, type: 'list', text: '🧪 Teste 3 de 3 — menu em lista\nToque no botão para abrir o menu.', button_text: '🏷️ Categorias',
+      choices: [{ id: 'cat_0', title: 'Alimentação' }, { id: 'cat_1', title: 'Transporte' }, { id: 'criar_categoria', title: '➕ Nova categoria' }] }],
+  ];
+  const out = [];
+  for (const [formato, corpo] of casos) {
+    const r = await postarMensagem(cfg, url, corpo);
+    out.push({ formato, ok: r.ok, status: r.status, detalhe: r.detalhe });
+  }
+  return out;
 }
 
 async function postarMensagem(cfg, url, corpo) {
@@ -161,7 +204,7 @@ export function extrairMensagem(body) {
   let midia = null; // { rotulo, suportada }
   if (/image|sticker/.test(t)) midia = { rotulo: 'imagem', suportada: !/sticker/.test(t) };
   else if (/document|pdf/.test(t)) midia = { rotulo: 'documento', suportada: !mime || mime.includes('pdf') };
-  else if (/audio|ptt|voice/.test(t)) midia = { rotulo: 'áudio', suportada: false };
+  else if (/audio|ptt|voice/.test(t)) midia = { rotulo: 'áudio', suportada: true, audio: true }; // vira texto por transcrição
   else if (/video/.test(t)) midia = { rotulo: 'vídeo', suportada: false };
   const idsMidia = [...new Set([m.messageid, m.id, m.messageId, m.key?.id].filter((v) => typeof v === 'string' && v))];
   const msgId = primeiraString(m.messageid, m.messageId, m.id, m.key?.id)
@@ -248,7 +291,7 @@ const LIMITE_MIDIA = 6 * 1024 * 1024; // bytes (os provedores aceitam ~5 MB por 
  * Baixa a imagem/PDF recebido pela UazAPI (POST {servidor}/message/download com o id da mensagem).
  * Devolve { ok, mime, base64 } ou { ok:false, motivo }. Nunca lança.
  */
-export async function baixarMidia(cfg, ids) {
+export async function baixarMidia(cfg, ids, { audio = false } = {}) {
   let base;
   try { base = new URL(String(cfg?.url_envio ?? '')).origin; } catch { return { ok: false, motivo: 'sem servidor' }; }
   for (const id of ids ?? []) {
@@ -256,7 +299,7 @@ export async function baixarMidia(cfg, ids) {
       const r = await fetch(`${base}${cfg.inbox_id ? '/messages/media' : '/message/download'}`, {
         method: 'POST',
         headers: cabecalhos(cfg),
-        body: JSON.stringify(cfg.inbox_id ? { message_id: id, base64: true } : { id, return_base64: true, return_link: true }),
+        body: JSON.stringify(cfg.inbox_id ? (audio ? { message_id: id, audio_format: 'ogg' } : { message_id: id, base64: true }) : { id, return_base64: true, return_link: true }),
         signal: AbortSignal.timeout(20000),
       });
       if (!r.ok) { console.error('[whatsapp] download mídia', r.status); continue; }
@@ -264,18 +307,21 @@ export async function baixarMidia(cfg, ids) {
       let mime = String(j.mimetype ?? j.mimeType ?? j.mime_type ?? j.mime ?? '').toLowerCase();
       let b64 = j.base64Data ?? j.base64 ?? j.data ?? '';
       const link = j.fileURL ?? j.fileUrl ?? j.url ?? '';
+      mime = mime.split(';')[0].trim();
       if (!b64 && typeof link === 'string' && /^https?:/.test(link)) {
         const f = await fetch(link, { signal: AbortSignal.timeout(20000) });
         if (f.ok) {
           const buf = Buffer.from(await f.arrayBuffer());
           if (buf.length > LIMITE_MIDIA) return { ok: false, motivo: 'grande' };
-          b64 = buf.toString('base64'); mime = mime || (f.headers.get('content-type') ?? '').split(';')[0].toLowerCase();
+          b64 = buf.toString('base64'); mime = mime || (f.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+          if (!mime || mime === 'application/octet-stream') mime = /\.mp3(\?|$)/i.test(link) ? 'audio/mpeg' : /\.(ogg|opus)(\?|$)/i.test(link) ? 'audio/ogg' : mime;
         }
       }
       if (typeof b64 !== 'string' || !b64) continue;
       b64 = b64.replace(/^data:[^;]+;base64,/, '');
       if (b64.length * 0.75 > LIMITE_MIDIA) return { ok: false, motivo: 'grande' };
-      if (!/^(image\/(jpeg|png|webp|gif)|application\/pdf)$/.test(mime)) return { ok: false, motivo: 'tipo' };
+      if (!/^(image\/(jpeg|png|webp|gif)|application\/pdf|audio\/(ogg|opus|mpeg|mp3|mp4|aac|wav|x-wav|webm|flac|x-m4a|m4a))$/.test(mime)) return { ok: false, motivo: 'tipo' };
+      if (mime.startsWith('audio/') && !audio) return { ok: false, motivo: 'tipo' };
       return { ok: true, mime, base64: b64 };
     } catch (e) { console.error('[whatsapp] download mídia erro', e.name); }
   }
@@ -325,4 +371,56 @@ export function lerInstancia(json) {
     numero,
     nome: String(inst.profileName ?? inst.profile_name ?? json?.profileName ?? json?.profile_name ?? ''),
   };
+}
+
+/* ───────────────────────── áudio → texto ───────────────────────── */
+/** Transcreve com o Gemini (aceita áudio direto). Devolve o texto ou ''. Nunca lança. */
+async function transcreverComGemini(chave, mime, base64) {
+  const mimeGemini = mime === 'audio/mpeg' ? 'audio/mp3' : mime === 'audio/opus' ? 'audio/ogg' : mime;
+  for (const modelo of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ inlineData: { mimeType: mimeGemini, data: base64 } },
+            { text: 'Transcreva fielmente este áudio (português do Brasil). Responda SOMENTE com o texto falado, sem comentários nem aspas. Se não houver fala compreensível, responda exatamente: [inaudível]' }] }],
+          generationConfig: { maxOutputTokens: 1000, temperature: 0 },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!r.ok) { console.error('[whatsapp] transcrição Gemini', modelo, r.status); if (r.status === 429 || r.status >= 500) continue; return ''; }
+      const j = await r.json();
+      const t = (j.candidates?.[0]?.content?.parts ?? []).filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join(' ').trim();
+      return /^\[?inaudível\]?$/i.test(t) ? '' : t;
+    } catch (e) { console.error('[whatsapp] transcrição erro', e.name); }
+  }
+  return '';
+}
+
+/**
+ * Áudio recebido → texto. 1) baixa o áudio e transcreve com a chave do Gemini (a do agente de IA, se houver);
+ * 2) plano B: a transcrição da própria caixa de entrada (precisa da chave da OpenAI configurada lá).
+ * Devolve { ok, texto } ou { ok:false, motivo }. Nunca lança.
+ */
+export async function transcreverAudio(cfg, ids, chaveGemini) {
+  if (chaveGemini) {
+    const arq = await baixarMidia(cfg, ids, { audio: true });
+    if (arq.ok) {
+      const t = await transcreverComGemini(chaveGemini, arq.mime, arq.base64);
+      if (t) return { ok: true, texto: t.slice(0, 2000) };
+    } else if (arq.motivo === 'grande') return { ok: false, motivo: 'grande' };
+  }
+  if (cfg?.inbox_id && cfg?.token) {
+    let base; try { base = new URL(String(cfg.url_envio ?? '')).origin; } catch { return { ok: false, motivo: 'falha' }; }
+    for (const id of ids ?? []) {
+      try {
+        const r = await fetch(`${base}/messages/media`, { method: 'POST', headers: cabecalhos(cfg), body: JSON.stringify({ message_id: id, transcribe: true }), signal: AbortSignal.timeout(30000) });
+        if (!r.ok) { console.error('[whatsapp] transcrição da caixa', r.status); continue; }
+        const j = await r.json().catch(() => ({}));
+        if (typeof j.transcription === 'string' && j.transcription.trim()) return { ok: true, texto: j.transcription.trim().slice(0, 2000) };
+      } catch (e) { console.error('[whatsapp] transcrição da caixa erro', e.name); }
+    }
+  }
+  return { ok: false, motivo: 'falha' };
 }

@@ -125,6 +125,9 @@ async function acaoAdminWhatsapp(corpo, erroPadrao) {
 
 export const testarWhatsapp = (numero) => acaoAdminWhatsapp({ acao: 'teste', numero }, 'Não foi possível testar agora.'); // { ok, status, detalhe, numero_final }
 
+/** Envia 3 mensagens de teste (botões, botões no formato antigo e menu em lista) e devolve { ok, resultados: [{ formato, ok, status, detalhe }] }. */
+export const testarBotoesWhatsapp = (numero) => acaoAdminWhatsapp({ acao: 'teste_botoes', numero }, 'Não foi possível testar os botões agora.');
+
 /** Conexão do número por QR Code. Devolvem { ok, estado: 'conectado'|'conectando'|'desconectado', qrcode, paircode, numero, nome } ou { ok:false, detalhe }. */
 export const conectarWhatsappQr = (numero) => acaoAdminWhatsapp({ acao: 'qr_conectar', numero }, 'Não foi possível gerar o QR Code agora.');
 export const statusWhatsappQr = () => acaoAdminWhatsapp({ acao: 'qr_status' }, 'Não foi possível consultar a conexão agora.');
