@@ -90,7 +90,7 @@ export async function getWhatsappAdminConfig() {
 }
 
 /** token vazio = mantém o atual; removerToken apaga; gerarSegredo troca o segredo do webhook de entrada. */
-export async function salvarWhatsappAdminConfig({ urlEnvio, token, ativo, notificar, gerarSegredo, removerToken }) {
+export async function salvarWhatsappAdminConfig({ urlEnvio, inboxId, token, ativo, notificar, gerarSegredo, removerToken }) {
   const { error } = await supabase.rpc('admin_whatsapp_salvar', {
     p_url: urlEnvio || '',
     p_token: token || null,
@@ -98,24 +98,34 @@ export async function salvarWhatsappAdminConfig({ urlEnvio, token, ativo, notifi
     p_notificar: notificar,
     p_gerar_segredo: !!gerarSegredo,
     p_remover_token: !!removerToken,
+    p_inbox_id: inboxId || '',
   });
   if (error) throw error;
 }
 
 /** Envia uma mensagem de teste (pelo servidor) usando a configuração já salva. */
-export async function testarWhatsapp(numero) {
+async function acaoAdminWhatsapp(corpo, erroPadrao) {
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
   if (!token) throw new Error('Sessão expirada. Entre novamente.');
   const resp = await fetch('/api/whatsapp', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ acao: 'teste', numero }),
+    body: JSON.stringify(corpo),
   });
   const json = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(json.error || 'Não foi possível testar agora.');
-  return json; // { ok, status, detalhe, numero_final }
+  if (!resp.ok) throw new Error(json.error || erroPadrao);
+  return json;
 }
+
+export const testarWhatsapp = (numero) => acaoAdminWhatsapp({ acao: 'teste', numero }, 'Não foi possível testar agora.'); // { ok, status, detalhe, numero_final }
+
+/** Conexão do número por QR Code. Devolvem { ok, estado: 'conectado'|'conectando'|'desconectado', qrcode, paircode, numero, nome } ou { ok:false, detalhe }. */
+export const conectarWhatsappQr = (numero) => acaoAdminWhatsapp({ acao: 'qr_conectar', numero }, 'Não foi possível gerar o QR Code agora.');
+export const statusWhatsappQr = () => acaoAdminWhatsapp({ acao: 'qr_status' }, 'Não foi possível consultar a conexão agora.');
+export const desconectarWhatsappQr = () => acaoAdminWhatsapp({ acao: 'qr_desconectar' }, 'Não foi possível desconectar agora.');
+/** Cadastra na UazAPI o webhook de entrada (URL com o segredo, evento messages, ignorando as enviadas pela API). */
+export const registrarWebhookWhatsapp = () => acaoAdminWhatsapp({ acao: 'registrar_webhook' }, 'Não foi possível registrar o webhook agora.');
 
 /* ───────────────────────── classificação ───────────────────────── */
 const DIA = 24 * 60 * 60 * 1000;

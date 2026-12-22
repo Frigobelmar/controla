@@ -1,9 +1,11 @@
 /* global Buffer */
 // Funções do servidor para o WhatsApp via UazAPI (usadas só por api/whatsapp.js — nunca importe isto no navegador).
 //
-// Tudo que depende do formato da UazAPI está concentrado em DUAS funções, para ajustar em um lugar só:
-//   - enviarTexto(): como a mensagem sai   (POST JSON { number, text } com o cabeçalho "token")
-//   - extrairMensagem(): como a mensagem chega (webhook de eventos "messages")
+// Dois formatos de API (o provedor migrou a documentação para orkesio.com/docs):
+//   - NOVO (Orkesio): quando há "ID da caixa de entrada" (inbox_id) na configuração. Cabeçalhos "token" + "inboxid";
+//     envio POST /messages { to, type:'text', text }; entrada = evento "message.received".
+//   - ANTIGO (UazAPI): sem inbox_id. Cabeçalho "token"; envio POST /send/text { number, text }; entrada = evento "messages".
+// Tudo que depende do formato está em: cabecalhos(), urlDeEnvio(), enviarTexto(), rotasUazapi(), extrairMensagem().
 import crypto from 'node:crypto';
 
 export const soDigitos = (v) => String(v ?? '').replace(/\D/g, '');
@@ -29,25 +31,42 @@ export function variantesTelefone(valor) {
   return [...set];
 }
 
-/** Endpoint de envio: aceita a URL completa ou só o endereço do servidor (aí completa com /send/text). */
-export function urlDeEnvio(url) {
+/** Endpoint de envio: aceita a URL completa ou só o endereço do servidor (aí completa com /messages ou /send/text). */
+export function urlDeEnvio(url, inboxId) {
   const u = String(url ?? '').trim();
   if (!u) return '';
   try {
     const p = new URL(u);
-    return p.pathname === '/' || p.pathname === '' ? `${p.origin}/send/text${p.search}` : u;
+    return p.pathname === '/' || p.pathname === '' ? `${p.origin}${inboxId ? '/messages' : '/send/text'}${p.search}` : u;
   } catch { return ''; }
 }
 
+/** Cabeçalhos de toda chamada à API: token (+ inboxid no formato novo). */
+const cabecalhos = (cfg) => ({
+  'content-type': 'application/json', accept: 'application/json', token: cfg.token,
+  ...(cfg.inbox_id ? { inboxid: String(cfg.inbox_id) } : {}),
+});
+
+/** Caminhos de conexão e do webhook, conforme o formato. */
+export const rotasUazapi = (cfg) => (cfg?.inbox_id
+  ? { conectar: '/inbox/connect', status: '/inbox/status', desconectar: '/inbox/disconnect', webhook: '/webhooks' }
+  : { conectar: '/instance/connect', status: '/instance/status', desconectar: '/instance/disconnect', webhook: '/webhook' });
+
+/** Corpo do cadastro do webhook de entrada (só mensagens recebidas; ignora o eco das enviadas pela API). */
+export const corpoWebhook = (cfg, url) => (cfg?.inbox_id
+  ? { name: 'Controla+', url, enabled: true, events: ['message.received'], exclude: ['sent_by_api'] }
+  : { enabled: true, url, events: ['messages'], excludeMessages: ['wasSentByApi'] });
+
 /** Envia um texto. Devolve { ok, status, detalhe } — nunca lança. */
 export async function enviarTexto(cfg, numero, texto) {
-  const url = urlDeEnvio(cfg?.url_envio);
+  const url = urlDeEnvio(cfg?.url_envio, cfg?.inbox_id);
   if (!url || !cfg?.token) return { ok: false, status: 0, detalhe: 'Webhook de envio ou token não configurados.' };
+  const dest = soDigitos(numero), msg = String(texto).slice(0, 3800);
   try {
     const r = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json', token: cfg.token },
-      body: JSON.stringify({ number: soDigitos(numero), text: String(texto).slice(0, 3800) }),
+      headers: cabecalhos(cfg),
+      body: JSON.stringify(cfg.inbox_id ? { to: dest, type: 'text', text: msg } : { number: dest, text: msg }),
       signal: AbortSignal.timeout(15000),
     });
     const bruto = await r.text().catch(() => '');
@@ -68,15 +87,17 @@ const primeiraString = (...vs) => vs.find((v) => typeof v === 'string' && v.trim
 export function extrairMensagem(body) {
   const evento = String(body?.EventType ?? body?.event ?? body?.type ?? '');
   if (evento && !/message/i.test(evento)) return { ignorar: `evento ${evento}` };
+  // formato novo: message.status / message.sent / message.failed... não são mensagens do usuário
+  if (/^message\./i.test(evento) && !/^message\.received$/i.test(evento)) return { ignorar: `evento ${evento}` };
 
   const m = body?.message ?? body?.data?.message ?? body?.data ?? body ?? {};
-  const chatid = primeiraString(m.chatid, m.chatId, m.chat?.id, body?.chat?.wa_chatid, body?.chat?.id);
+  const chatid = primeiraString(m.chatid, m.chatId, m.chat_id, m.chat?.id, body?.chat?.wa_chatid, body?.chat?.id, body?.data?.chat?.id);
 
-  if (m.fromMe === true || m.key?.fromMe === true) return { ignorar: 'mensagem própria' };
+  if (m.fromMe === true || m.key?.fromMe === true || m.direction === 'out') return { ignorar: 'mensagem própria' };
   if (m.wasSentByApi === true) return { ignorar: 'enviada pela API' };
-  if (m.isGroup === true || /@g\.us$/.test(chatid)) return { ignorar: 'grupo' };
+  if (m.isGroup === true || body?.data?.chat?.type === 'group' || /@g\.us$/.test(chatid)) return { ignorar: 'grupo' };
 
-  const candidatos = [m.sender_pn, m.senderPn, chatid, m.sender, m.from, body?.chat?.phone]
+  const candidatos = [m.sender_pn, m.senderPn, m.author?.phone, chatid, m.sender, m.from, body?.chat?.phone]
     .filter((v) => typeof v === 'string' && v && !/@lid$/.test(v));
   const telefones = [...new Set(candidatos.map((v) => soDigitos(String(v).split('@')[0])).filter((d) => d.length >= 10 && d.length <= 15))];
 
@@ -86,7 +107,7 @@ export function extrairMensagem(body) {
   ).trim();
 
   const tipo = String(m.messageType ?? m.type ?? '');
-  const mime = String(primeiraString(m.mimetype, m.mimeType, m.content?.mimetype, m.content?.mimeType)).toLowerCase();
+  const mime = String(primeiraString(m.mimetype, m.mimeType, m.mime_type, m.content?.mimetype, m.content?.mimeType)).toLowerCase();
   const t = `${tipo} ${mime}`.toLowerCase();
   let midia = null; // { rotulo, suportada }
   if (/image|sticker/.test(t)) midia = { rotulo: 'imagem', suportada: !/sticker/.test(t) };
@@ -181,15 +202,15 @@ export async function baixarMidia(cfg, ids) {
   try { base = new URL(String(cfg?.url_envio ?? '')).origin; } catch { return { ok: false, motivo: 'sem servidor' }; }
   for (const id of ids ?? []) {
     try {
-      const r = await fetch(`${base}/message/download`, {
+      const r = await fetch(`${base}${cfg.inbox_id ? '/messages/media' : '/message/download'}`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', token: cfg.token },
-        body: JSON.stringify({ id, return_base64: true, return_link: true }),
+        headers: cabecalhos(cfg),
+        body: JSON.stringify(cfg.inbox_id ? { message_id: id, base64: true } : { id, return_base64: true, return_link: true }),
         signal: AbortSignal.timeout(20000),
       });
       if (!r.ok) { console.error('[whatsapp] download mídia', r.status); continue; }
       const j = await r.json().catch(() => ({}));
-      let mime = String(j.mimetype ?? j.mimeType ?? j.mime ?? '').toLowerCase();
+      let mime = String(j.mimetype ?? j.mimeType ?? j.mime_type ?? j.mime ?? '').toLowerCase();
       let b64 = j.base64Data ?? j.base64 ?? j.data ?? '';
       const link = j.fileURL ?? j.fileUrl ?? j.url ?? '';
       if (!b64 && typeof link === 'string' && /^https?:/.test(link)) {
@@ -208,4 +229,49 @@ export async function baixarMidia(cfg, ids) {
     } catch (e) { console.error('[whatsapp] download mídia erro', e.name); }
   }
   return { ok: false, motivo: 'falha' };
+}
+
+/* ───────────────────────── conexão da instância (QR Code) ───────────────────────── */
+
+/** Chamada genérica à UazAPI no mesmo servidor do webhook de envio. Nunca lança: { ok, status, json, detalhe }. */
+export async function chamarUazapi(cfg, metodo, caminho, corpo) {
+  let base;
+  try { base = new URL(String(cfg?.url_envio ?? '')).origin; } catch { return { ok: false, status: 0, json: {}, detalhe: 'Cadastre e salve a URL do servidor da UazAPI antes.' }; }
+  if (!cfg?.token) return { ok: false, status: 0, json: {}, detalhe: 'Cadastre e salve o token da instância antes.' };
+  try {
+    const r = await fetch(`${base}${caminho}`, {
+      method: metodo,
+      headers: cabecalhos(cfg),
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      signal: AbortSignal.timeout(20000),
+    });
+    const bruto = await r.text().catch(() => '');
+    let json = {};
+    try { json = JSON.parse(bruto); } catch { /* resposta não-JSON */ }
+    if (!r.ok) console.error('[whatsapp] uazapi', caminho, r.status, bruto.slice(0, 200));
+    const detalhe = r.ok ? '' : String(json?.error ?? json?.message ?? bruto).slice(0, 300);
+    return { ok: r.ok, status: r.status, json, detalhe };
+  } catch (e) {
+    console.error('[whatsapp] uazapi erro', caminho, e.name, e.message);
+    return { ok: false, status: 0, json: {}, detalhe: e.name === 'TimeoutError' ? 'O servidor da UazAPI demorou demais.' : e.message };
+  }
+}
+
+/** Resume a resposta de /instance/connect e /instance/status: { estado, qrcode, paircode, numero, nome }. */
+export function lerInstancia(json) {
+  const inst = json?.instance && typeof json.instance === 'object' ? json.instance : (json ?? {});
+  const status = String(inst.status ?? json?.status ?? '').toLowerCase();
+  const conectado = json?.connected === true || json?.status?.connected === true || status === 'connected';
+  const estado = conectado ? 'conectado' : status === 'connecting' || inst.qrcode || json?.qrcode ? 'conectando' : 'desconectado';
+  let qrcode = [inst.qrcode, inst.qr_code, json?.qrcode, json?.qr_code].find((v) => typeof v === 'string' && v) ?? '';
+  if (qrcode && !/^data:image\//.test(qrcode)) qrcode = /^[A-Za-z0-9+/=\s]+$/.test(qrcode) ? `data:image/png;base64,${qrcode.replace(/\s/g, '')}` : '';
+  const jid = String(json?.jid ?? json?.status?.jid ?? inst.owner ?? '');
+  const numero = soDigitos(inst.phone ?? json?.phone ?? jid.split('@')[0].split(':')[0]);
+  return {
+    estado,
+    qrcode: estado === 'conectado' ? '' : qrcode,
+    paircode: estado === 'conectado' ? '' : String(inst.paircode ?? inst.pair_code ?? json?.paircode ?? json?.pair_code ?? ''),
+    numero,
+    nome: String(inst.profileName ?? inst.profile_name ?? json?.profileName ?? json?.profile_name ?? ''),
+  };
 }

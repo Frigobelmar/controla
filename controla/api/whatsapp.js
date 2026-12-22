@@ -6,6 +6,8 @@
 //     ← chamado pelo app após salvar lançamentos: avisa o usuário no WhatsApp e pergunta a categoria.
 //  3) POST /api/whatsapp  { acao: 'teste', numero } + Authorization (só administrador)
 //     ← botão "Enviar mensagem de teste" do painel.
+//  4) POST /api/whatsapp  { acao: 'qr_conectar' | 'qr_status' | 'qr_desconectar' | 'registrar_webhook' } + Authorization (só administrador)
+//     ← conexão do número por QR Code e registro automático do webhook de entrada, no painel.
 //
 // Segurança: o webhook de entrada exige o segredo (gerado no painel); só números cadastrados e ativos em
 // whatsapp_usuarios são atendidos (os demais são ignorados em silêncio); o agente roda com user_id fixado
@@ -15,6 +17,7 @@ import { resolverIA, conversar, mensagemDeErro, MAX_MENSAGENS, MAX_CHARS_MENSAGE
 import {
   soDigitos, segredoConfere, variantesTelefone, enviarTexto, urlDeEnvio,
   extrairMensagem, montarAvisoLancamentos, montarAvisoImportacao, prepararHistorico, baixarMidia,
+  chamarUazapi, lerInstancia, rotasUazapi, corpoWebhook,
 } from '../src/lib/whatsappCore.js';
 
 export const config = { maxDuration: 60 };
@@ -139,10 +142,38 @@ async function acaoDoApp({ req, res, url, anon, adm, cfg }) {
   const uid = auth.user.id;
   const body = corpoJson(req);
 
-  if (body.acao === 'teste') {
+  if (['teste', 'qr_conectar', 'qr_status', 'qr_desconectar', 'registrar_webhook'].includes(body.acao)) {
     const { data: ehAdmin } = await sb.rpc('is_admin');
     if (ehAdmin !== true) return res.status(403).json({ error: 'Somente administradores.' });
-    if (!urlDeEnvio(cfg.url_envio) || !cfg.token) return res.status(200).json({ ok: false, detalhe: 'Cadastre e salve a URL do webhook e o token antes de testar.' });
+  }
+
+  if (body.acao === 'qr_conectar' || body.acao === 'qr_status' || body.acao === 'qr_desconectar') {
+    const rotas = rotasUazapi(cfg);
+    let r;
+    if (body.acao === 'qr_status') r = await chamarUazapi(cfg, 'GET', rotas.status);
+    else if (body.acao === 'qr_desconectar') {
+      r = await chamarUazapi(cfg, 'POST', rotas.desconectar, {});
+      if (r.ok) r = await chamarUazapi(cfg, 'GET', rotas.status);
+    } else {
+      // sem número: gera o QR Code. Com número (com DDD): gera o código de pareamento (alternativa ao QR).
+      const numero = soDigitos(body.numero);
+      const corpo = numero ? { phone: numero.length === 10 || numero.length === 11 ? `55${numero}` : numero } : {};
+      r = await chamarUazapi(cfg, 'POST', rotas.conectar, corpo);
+    }
+    if (!r.ok) return res.status(200).json({ ok: false, status: r.status, detalhe: r.detalhe });
+    return res.status(200).json({ ok: true, ...lerInstancia(r.json) });
+  }
+
+  if (body.acao === 'registrar_webhook') {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    if (!host) return res.status(200).json({ ok: false, detalhe: 'Não foi possível descobrir o endereço do sistema.' });
+    const proto = req.headers['x-forwarded-proto'] || (/^(localhost|127\.)/.test(host) ? 'http' : 'https');
+    const r = await chamarUazapi(cfg, 'POST', rotasUazapi(cfg).webhook, corpoWebhook(cfg, `${proto}://${host}/api/whatsapp?s=${cfg.segredo}`));
+    return res.status(200).json({ ok: r.ok, status: r.status, detalhe: r.detalhe });
+  }
+
+  if (body.acao === 'teste') {
+    if (!urlDeEnvio(cfg.url_envio, cfg.inbox_id) || !cfg.token) return res.status(200).json({ ok: false, detalhe: 'Cadastre e salve a URL do webhook e o token antes de testar.' });
     let numero = soDigitos(body.numero);
     if (!numero) {
       const { data: meu } = await adm.from('whatsapp_usuarios').select('phone').eq('user_id', uid).maybeSingle();
@@ -202,7 +233,7 @@ async function acaoDoApp({ req, res, url, anon, adm, cfg }) {
 
 /** Pode avisar este usuário? (config do admin, WhatsApp conectado, avisos ligados no WhatsApp e em Ajustes) */
 async function podeAvisar(adm, cfg, uid) {
-  if (!cfg.ativo || !cfg.notificar_lancamentos || !urlDeEnvio(cfg.url_envio) || !cfg.token) return { ok: false, motivo: 'avisos desativados' };
+  if (!cfg.ativo || !cfg.notificar_lancamentos || !urlDeEnvio(cfg.url_envio, cfg.inbox_id) || !cfg.token) return { ok: false, motivo: 'avisos desativados' };
   const { data: v } = await adm.from('whatsapp_usuarios').select('phone, ativo, notificar').eq('user_id', uid).maybeSingle();
   if (!v || v.ativo === false || v.notificar === false) return { ok: false, motivo: 'whatsapp não conectado' };
   // o toggle "Alertas via WhatsApp" de Ajustes (preferencias_usuario.whatzap): só vale se foi desligado de forma explícita

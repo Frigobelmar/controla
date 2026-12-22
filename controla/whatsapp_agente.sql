@@ -22,15 +22,18 @@ create table if not exists public.config_whatsapp (
   notificar_lancamentos boolean not null default true,
   atualizado_em         timestamptz not null default now()
 );
+-- ID da caixa de entrada (inbox) do provedor no formato novo (orkesio.com/docs). Vazio = formato antigo (UazAPI).
+alter table public.config_whatsapp add column if not exists inbox_id text;
 alter table public.config_whatsapp enable row level security;
 revoke all on table public.config_whatsapp from anon, authenticated;
 insert into public.config_whatsapp (id) values (1) on conflict (id) do nothing;
 
 -- painel: lê a configuração SEM expor o token inteiro (o segredo do webhook de entrada o admin precisa copiar)
+drop function if exists public.admin_whatsapp_config();
 create or replace function public.admin_whatsapp_config()
 returns table (
   url_envio text, token_configurado boolean, token_final text,
-  segredo text, ativo boolean, notificar_lancamentos boolean, atualizado_em timestamptz
+  segredo text, ativo boolean, notificar_lancamentos boolean, atualizado_em timestamptz, inbox_id text
 )
 language plpgsql stable security definer
 set search_path = public, auth
@@ -41,19 +44,21 @@ begin
   end if;
   return query
   select c.url_envio, coalesce(c.token, '') <> '', right(coalesce(c.token, ''), 4),
-         c.segredo, c.ativo, c.notificar_lancamentos, c.atualizado_em
+         c.segredo, c.ativo, c.notificar_lancamentos, c.atualizado_em, c.inbox_id
   from public.config_whatsapp c where c.id = 1;
 end;
 $$;
 
 -- painel: salva. Token vazio/nulo = mantém o atual. p_remover_token apaga. p_gerar_segredo troca o segredo do webhook de entrada.
+drop function if exists public.admin_whatsapp_salvar(text, text, boolean, boolean, boolean, boolean);
 create or replace function public.admin_whatsapp_salvar(
   p_url text,
   p_token text default null,
   p_ativo boolean default true,
   p_notificar boolean default true,
   p_gerar_segredo boolean default false,
-  p_remover_token boolean default false
+  p_remover_token boolean default false,
+  p_inbox_id text default null
 )
 returns void
 language plpgsql security definer
@@ -77,6 +82,7 @@ begin
     segredo               = case when p_gerar_segredo
                                  then replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '')
                                  else segredo end,
+    inbox_id              = nullif(trim(p_inbox_id), ''),
     ativo                 = coalesce(p_ativo, true),
     notificar_lancamentos = coalesce(p_notificar, true),
     atualizado_em         = now()
@@ -91,16 +97,16 @@ language sql stable security definer
 set search_path = public
 as $$
   select json_build_object(
-    'url_envio', c.url_envio, 'token', c.token, 'segredo', c.segredo,
+    'url_envio', c.url_envio, 'token', c.token, 'segredo', c.segredo, 'inbox_id', c.inbox_id,
     'ativo', c.ativo, 'notificar_lancamentos', c.notificar_lancamentos)
   from public.config_whatsapp c where c.id = 1;
 $$;
 
 revoke all on function public.admin_whatsapp_config()                                              from public, anon, authenticated;
-revoke all on function public.admin_whatsapp_salvar(text, text, boolean, boolean, boolean, boolean) from public, anon, authenticated;
+revoke all on function public.admin_whatsapp_salvar(text, text, boolean, boolean, boolean, boolean, text) from public, anon, authenticated;
 revoke all on function public.whatsapp_config_servidor()                                           from public, anon, authenticated;
 grant execute on function public.admin_whatsapp_config()                                           to authenticated;
-grant execute on function public.admin_whatsapp_salvar(text, text, boolean, boolean, boolean, boolean) to authenticated;
+grant execute on function public.admin_whatsapp_salvar(text, text, boolean, boolean, boolean, boolean, text) to authenticated;
 grant execute on function public.whatsapp_config_servidor()                                        to service_role;
 
 -- 2) Memória da conversa ------------------------------------------------------------
