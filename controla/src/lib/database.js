@@ -709,3 +709,77 @@ export async function disconnectWhatsapp(userId) {
     .eq('user_id', userId);
   if (error) throw error;
 }
+
+/**
+ * Fluxo de caixa mês a mês, para o gráfico do Painel.
+ * Devolve `count` meses terminando em `endMonth` ('YYYY-MM'). Para cada mês:
+ *  - receitas/despesas: previsto (todos os lançamentos do mês, pagos ou pendentes)
+ *  - recebido/pago: realizado (apenas lançamentos com status PAGO)
+ *  - anterior: saldo dos lançamentos PAGOS de todos os meses antes deste (o que "vem" do mês anterior)
+ */
+export async function getMonthlyFlow(userId, endMonth, count = 6) {
+  const shift = (m, delta) => {
+    const [y, mo] = m.split('-').map(Number);
+    const d = new Date(y, mo - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const months = Array.from({ length: count }, (_, i) => shift(endMonth, i - (count - 1)));
+  const { start } = getMonthRange(months[0]);
+  const { end } = getMonthRange(endMonth);
+
+  const [{ data: rows, error }, { data: prev, error: prevError }] = await Promise.all([
+    supabase
+      .from('transacoes_financeiras')
+      .select('valor, tipo, status, data_vencimento')
+      .eq('user_id', userId)
+      .gte('data_vencimento', start)
+      .lte('data_vencimento', end),
+    supabase
+      .from('transacoes_financeiras')
+      .select('valor, tipo')
+      .eq('user_id', userId)
+      .eq('status', 'PAGO')
+      .lt('data_vencimento', start),
+  ]);
+  if (error) throw error;
+  if (prevError) throw prevError;
+
+  const sign = (t) => (t.tipo === 'RECEBER' ? 1 : -1) * parseFloat(t.valor);
+  let carry = (prev ?? []).reduce((acc, t) => acc + sign(t), 0);
+
+  return months.map((month) => {
+    const doMes = (rows ?? []).filter((t) => t.data_vencimento.slice(0, 7) === month);
+    const soma = (tipo, soPagos) =>
+      doMes
+        .filter((t) => t.tipo === tipo && (!soPagos || t.status === 'PAGO'))
+        .reduce((acc, t) => acc + parseFloat(t.valor), 0);
+    const item = {
+      month,
+      receitas: soma('RECEBER', false),
+      despesas: soma('PAGAR', false),
+      recebido: soma('RECEBER', true),
+      pago: soma('PAGAR', true),
+      anterior: carry,
+    };
+    carry += item.recebido - item.pago; // só o que foi pago passa para o mês seguinte
+    return item;
+  });
+}
+
+/**
+ * Lançamentos dos últimos `count` meses (terminando em `endMonth`, 'YYYY-MM') com a categoria,
+ * para o gráfico de pizza. A soma por categoria é feita no cliente.
+ */
+export async function getCategoryBreakdown(userId, endMonth, count = 1) {
+  const [y, m] = endMonth.split('-').map(Number);
+  const first = new Date(y, m - 1 - (count - 1), 1);
+  const startMonth = `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}`;
+  const { data, error } = await supabase
+    .from('transacoes_financeiras')
+    .select('valor, tipo, status, categorias (nome, icone)')
+    .eq('user_id', userId)
+    .gte('data_vencimento', getMonthRange(startMonth).start)
+    .lte('data_vencimento', getMonthRange(endMonth).end);
+  if (error) throw error;
+  return data ?? [];
+}

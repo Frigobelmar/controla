@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import Icon from '../components/Icon';
+import FluxoGrafico from '../components/FluxoGrafico';
 import { useAuth } from '../contexts/AuthContext';
 import { getSummaryStats, getTransactions, getEventsByDateRange, getMonthRange } from '../lib/database';
 import { useTransactionsRealtime } from '../hooks/useTransactionsRealtime';
@@ -94,6 +96,7 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
   const [events, setEvents]           = useState([]);
   const [loading, setLoading]         = useState(true);
   const [month, setMonth]             = useState(currentMonth);
+  const [showChart, setShowChart]     = useState(false);
   const requestId = useRef(0); // descarta respostas de meses já trocados (cliques rápidos nas setas)
 
   const load = useCallback(async ({ silent = false } = {}) => {
@@ -145,7 +148,7 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
     <main className="pt-20 pb-28 px-5 max-w-5xl mx-auto">
 
       {/* ── Navegação de mês: saldo e lançamentos passam de mês em mês ── */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-1 app-card !rounded-full px-1.5 py-1">
           <button
             onClick={() => setMonth((m) => shiftMonth(m, -1))}
@@ -165,15 +168,31 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
             <Icon name="chevron_right" style={{ fontSize: 24 }} />
           </button>
         </div>
-        {!isCurrentMonth && (
+        <div className="flex items-center gap-2 ml-auto">
+          {!isCurrentMonth && (
+            <button
+              onClick={() => setMonth(currentMonth)}
+              className="text-sm font-semibold text-primary-fixed px-3 h-11 rounded-full bg-primary-fixed/10 active:opacity-60"
+            >
+              Voltar a hoje
+            </button>
+          )}
           <button
-            onClick={() => setMonth(currentMonth)}
-            className="text-sm font-semibold text-primary-fixed px-3 py-2 rounded-full bg-primary-fixed/10 active:opacity-60"
+            onClick={() => setShowChart(true)}
+            aria-label="Ver gráfico do fluxo de movimentações"
+            className="h-11 px-4 rounded-full bg-primary-fixed text-on-primary flex items-center gap-2 text-sm font-semibold active:scale-95 transition-transform shadow-lg shadow-primary-fixed/30"
           >
-            Voltar a hoje
+            <Icon name="bar_chart" style={{ fontSize: 22 }} />
+            <span className="hidden min-[400px]:inline">Gráfico</span>
           </button>
-        )}
+        </div>
       </div>
+
+      <AnimatePresence>
+        {showChart && (
+          <FluxoGrafico month={month} currentMonth={currentMonth} onClose={() => setShowChart(false)} />
+        )}
+      </AnimatePresence>
 
       {/* ── Hero: cartão de saldo + receitas/despesas ── */}
       <section className="mb-7 grid grid-cols-1 md:grid-cols-5 gap-4">
