@@ -204,6 +204,24 @@
   scrollbar-color: var(--outline-variant) transparent;
 }
 
+/* ── Mobile ──────────────────────────────────────────────────────────
+   O iOS dá zoom automático ao focar campos com fonte < 16px e não volta ao fechar o
+   formulário (o app é SPA e não recarrega a página). Regra sem camada vence os
+   utilitários text-sm/text-xs do Tailwind. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important; /* !important: vence também a classe .font-label (12px) dos selects */
+  }
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 @layer base {
   * {
     @apply m-0 p-0 box-border antialiased transition-colors duration-300;
