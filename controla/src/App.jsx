@@ -13,6 +13,7 @@ import NovoEvento from './components/NovoEvento';
 import NovaTarefa from './components/NovaTarefa';
 import Login from './pages/Login';
 import { useAuth } from './contexts/AuthContext';
+import { registrarAcesso } from './lib/admin';
 
 const App = () => {
   const [activeTab, setActiveTab] = useState('painel');
@@ -35,7 +36,24 @@ const App = () => {
     }
   }, [isDarkMode]);
 
-  const { session } = useAuth();
+  const { session, signOut } = useAuth();
+  const userId = session?.user?.id;
+
+  // Ao abrir o app: registra o acesso (alimenta a página /admin) e encerra a sessão de quem foi bloqueado.
+  useEffect(() => {
+    if (!userId) return;
+    const chave = 'controla:ultimo-acesso';
+    if (Date.now() - Number(sessionStorage.getItem(chave) || 0) < 30 * 60 * 1000) return;
+    sessionStorage.setItem(chave, String(Date.now()));
+    let cancelled = false;
+    registrarAcesso().then((status) => {
+      if (!cancelled && status === 'BLOQUEADO') {
+        alert('Seu acesso ao Controla+ está bloqueado. Entre em contato com o suporte.');
+        signOut();
+      }
+    });
+    return () => { cancelled = true; };
+  }, [userId, signOut]);
 
   const toggleTheme = () => setIsDarkMode(!isDarkMode);
 
