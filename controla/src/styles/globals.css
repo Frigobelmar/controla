@@ -219,17 +219,28 @@
 /* Tela "fixa" no celular: sem zoom por pinça/duplo toque, sem rolagem lateral e sem o efeito
    elástico que arrasta a página (cabeçalho e barra de abas já são fixos). Carrosséis com
    rolagem horizontal continuam funcionando (pan-x). */
+/* O documento (html/body) nunca rola: quem rola é o #root, fixado na tela. Assim o navegador
+   não tem o que arrastar (sem efeito elástico, sem deslizar para os lados), e o cabeçalho e a
+   barra de abas — position: fixed — ficam parados de verdade. */
 html,
 body {
   width: 100%;
+  height: 100%;
   max-width: 100%;
-  overflow-x: clip; /* "clip" não cria um segundo contêiner de rolagem no body */
+  margin: 0;
+  overflow: hidden;
   overscroll-behavior: none;
   touch-action: pan-x pan-y;
 }
 
-html {
+#root {
+  position: fixed;
+  inset: 0;
+  width: 100%;
   overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 html {

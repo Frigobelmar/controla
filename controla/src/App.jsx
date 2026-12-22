@@ -55,6 +55,11 @@ const App = () => {
     return () => { cancelled = true; };
   }, [userId, signOut]);
 
+  // A rolagem agora é do #root (o documento é fixo): volta ao topo ao trocar de aba.
+  useEffect(() => {
+    document.getElementById('root')?.scrollTo({ top: 0 });
+  }, [activeTab]);
+
   const toggleTheme = () => setIsDarkMode(!isDarkMode);
 
   if (!session) {
