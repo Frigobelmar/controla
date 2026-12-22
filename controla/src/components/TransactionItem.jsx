@@ -22,7 +22,7 @@ const TransactionItem = ({ name, category, date, amount, type, status, hasAnexo,
             {hasAnexo && <span className="text-on-surface-variant/40">📎</span>}
           </div>
           <span className="text-[11px] font-semibold uppercase tracking-wider text-text-on-container">
-            {category} • {date} • <span className={isPaid ? 'text-primary-fixed' : 'text-error'}>{isPaid ? 'PAGO' : 'PENDENTE'}</span>
+            {category} • {date} • <span className={isPaid ? 'text-success' : 'text-error'}>{isPaid ? 'PAGO' : 'PENDENTE'}</span>
           </span>
         </div>
       </div>

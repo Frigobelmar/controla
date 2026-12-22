@@ -2,34 +2,36 @@ import React from 'react';
 import Icon from './Icon';
 
 const tabs = [
-  { id: 'painel',     label: 'Painel',     icon: 'dashboard'    },
-  { id: 'financeiro', label: 'Financeiro', icon: 'payments'     },
+  { id: 'painel',     label: 'Painel',     icon: 'home'           },
+  { id: 'financeiro', label: 'Financeiro', icon: 'swap_horiz'     },
   { id: 'agenda',     label: 'Agenda',     icon: 'calendar_today' },
-  { id: 'ajustes',    label: 'Ajustes',    icon: 'settings'     },
+  { id: 'ajustes',    label: 'Ajustes',    icon: 'person'         },
 ];
 
+// Barra de abas plana: ícone de contorno + rótulo curto; a aba ativa ganha cor da marca
+// e um traço no topo (como na tab bar do modelo).
 const BottomNav = ({ active, onChange }) => (
-  <nav className="fixed bottom-0 w-full z-50 rounded-t-3xl glass-panel border-x-0 border-b-0 shadow-[0_-10px_40px_rgba(0,0,0,0.1)]">
-    <div className="w-full flex justify-around items-center px-4 pt-4 pb-8 max-w-2xl mx-auto">
+  <nav
+    className="fixed bottom-0 inset-x-0 z-50 glass-panel border-x-0 border-b-0"
+    style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+  >
+    <div className="w-full flex justify-around items-stretch max-w-2xl mx-auto">
       {tabs.map(({ id, label, icon }) => {
         const isActive = active === id;
         return (
           <button
             key={id}
             onClick={() => onChange(id)}
-            className={`flex flex-col items-center justify-center transition-all active:scale-90 duration-300 relative group ${
-              isActive
-                ? 'text-primary-fixed'
-                : 'text-on-surface-variant/40 hover:text-on-surface-variant'
+            aria-current={isActive ? 'page' : undefined}
+            className={`relative flex-1 flex flex-col items-center justify-center gap-1 pt-3 pb-4 transition-colors active:opacity-70 ${
+              isActive ? 'text-primary-fixed' : 'text-on-surface-variant hover:text-on-surface'
             }`}
           >
             {isActive && (
-              <div className="absolute -top-4 w-12 h-1 bg-primary-fixed rounded-full blur-[2px] shadow-[0_0_10px_var(--primary-glow)]" />
+              <span className="absolute top-0 h-[3px] w-9 rounded-b-full bg-primary-fixed" />
             )}
-            <Icon name={icon} className={`mb-1.5 ${isActive ? 'text-glow' : ''}`} style={{ fontSize: 24 }} />
-            <span className={`font-label text-[10px] uppercase tracking-[0.15em] font-medium transition-opacity ${isActive ? 'opacity-100' : 'opacity-60'}`}>
-              {label}
-            </span>
+            <Icon name={icon} style={{ fontSize: 24 }} />
+            <span className="text-[11px] font-medium leading-none">{label}</span>
           </button>
         );
       })}

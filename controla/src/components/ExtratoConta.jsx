@@ -154,7 +154,7 @@ const ExtratoConta = ({ conta, onClose, onUpdated }) => {
                     </button>
                   </div>
                 ) : (
-                  <p className={`font-headline font-bold text-sm ${saldoAtual >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+                  <p className={`font-headline font-bold text-sm ${saldoAtual >= 0 ? 'text-success' : 'text-error'}`}>
                     {formatCurrency(saldoAtual)}
                   </p>
                 )}
@@ -165,7 +165,7 @@ const ExtratoConta = ({ conta, onClose, onUpdated }) => {
               </div>
               <div className="p-3 rounded-xl bg-surface-container">
                 <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant mb-0.5">Entradas</p>
-                <p className="font-headline font-bold text-sm text-primary-fixed">{formatCurrency(conta.entradas)}</p>
+                <p className="font-headline font-bold text-sm text-success">{formatCurrency(conta.entradas)}</p>
               </div>
               <div className="p-3 rounded-xl bg-surface-container">
                 <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant mb-0.5">Saídas</p>
@@ -222,7 +222,7 @@ const ExtratoConta = ({ conta, onClose, onUpdated }) => {
                       <div className="flex items-center gap-2">
                         <p className="font-body font-semibold text-on-surface text-sm truncate">{t.descricao}</p>
                         {t.status === 'PAGO' && (
-                          <span className="shrink-0 text-[9px] font-bold uppercase tracking-widest bg-primary-fixed/10 text-primary-fixed px-1.5 py-0.5 rounded-md">Pago</span>
+                          <span className="shrink-0 text-[9px] font-bold uppercase tracking-widest bg-success/10 text-success px-1.5 py-0.5 rounded-md">Pago</span>
                         )}
                       </div>
                       <p className="text-on-surface-variant text-xs">
@@ -231,7 +231,7 @@ const ExtratoConta = ({ conta, onClose, onUpdated }) => {
                     </div>
                   </div>
                   <p className={`font-headline font-bold text-sm shrink-0 ml-3 ${
-                    t.tipo === 'RECEBER' ? 'text-primary-fixed' : 'text-error'
+                    t.tipo === 'RECEBER' ? 'text-success' : 'text-error'
                   } ${t.status === 'PAGO' ? '' : 'opacity-60'}`}>
                     {t.tipo === 'RECEBER' ? '+' : '-'} {formatCurrency(t.valor)}
                   </p>

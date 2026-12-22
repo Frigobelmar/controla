@@ -1,72 +1,97 @@
 @import "tailwindcss";
 
+/*
+ * Controla+ — design tokens
+ * Linguagem visual inspirada em apps de banking mobile modernos (referência: OmniBank):
+ *  - marca em índigo, receita em verde, despesa em vermelho (cores com significado próprio)
+ *  - fundo quase preto / lavanda claro, cartões em tons de cinza sólidos, sem neon
+ *  - uma única família tipográfica (Inter), rótulos em sentence-case
+ *  - cantos generosos (16–24px) e controles segmentados em pílula
+ * Os nomes dos tokens foram mantidos (primary-fixed etc.) para não quebrar as telas existentes.
+ */
+
 :root {
-  /* Common variables */
-  --primary-glow: rgba(170, 249, 0, 0.4);
-  
-  /* Dark Mode (Default) Constants */
-  --primary-fixed: #aaf900;
-  --primary-fixed-dim: #95da00;
-  --on-primary: #223600;
-  
-  --surface: #131313;
-  --surface-dim: #131313;
-  --surface-low: #1c1b1b;
-  --surface-container: #201f1f;
-  --surface-container-high: #2a2a2a;
-  --surface-container-highest: #353534;
-  
-  --on-surface: #e5e2e1;
-  --on-surface-variant: #c1caad;
-  --background: #131313;
-  
-  --outline: #8b947a;
-  --outline-variant: #414a34;
-  --error: #ffb4ab;
-  --error-container: #93000a;
-  
-  --glass-bg: rgba(28, 27, 27, 0.7);
-  --glass-border: rgba(65, 74, 52, 0.15);
+  /* ── Dark (padrão) ── */
+  --primary-fixed: #5b5ff5;          /* índigo da marca */
+  --primary-fixed-dim: #7d81ff;      /* índigo claro p/ textos sobre fundo escuro */
+  --on-primary: #ffffff;
+  --primary-glow: rgba(91, 95, 245, 0.35);
+
+  --success: #30d158;
+  --success-container: rgba(48, 209, 88, 0.14);
+
+  --surface: #131316;                /* drawers / sheets */
+  --surface-dim: #0b0b0d;
+  --surface-low: #1a1a1e;            /* cartões */
+  --surface-container: #222227;
+  --surface-container-high: #2a2a30;
+  --surface-container-highest: #34343b;
+
+  --on-surface: #f4f4f7;
+  --on-surface-variant: #9a9aa8;
+  --background: #0b0b0d;
+
+  --outline: #6c6c7a;
+  --outline-variant: #3a3a44;
+  --error: #ff5a5f;
+  --error-container: #5c1418;
+
+  --glass-bg: rgba(11, 11, 13, 0.86);
+  --glass-border: rgba(255, 255, 255, 0.06);
+
+  --card-shadow: none;
 }
 
 .light-mode {
-  /* Light Mode Overrides */
-  --primary-fixed: #8dc500; /* Slightly darker lime for contrast */
-  --primary-fixed-dim: #7fb100;
+  --primary-fixed: #5256f0;
+  --primary-fixed-dim: #4347d6;
   --on-primary: #ffffff;
-  
-  --surface: #fdfdfd;
-  --surface-dim: #f5f5f4;
-  --surface-low: #f1f1ef;
-  --surface-container: #e8e8e6;
-  --surface-container-high: #dededc;
-  --surface-container-highest: #d1d1cf;
-  
-  --on-surface: #1a1c16;
-  --on-surface-variant: #5c6052;
-  --background: #f8f9fa;
-  
-  --outline: #77796e;
-  --outline-variant: #c8cad6;
-  --error: #ba1a1a;
-  --error-container: #ffdad6;
-  
-  --glass-bg: rgba(255, 255, 255, 0.75);
-  --glass-border: rgba(0, 0, 0, 0.08);
-  --primary-glow: rgba(141, 197, 0, 0.2);
+  --primary-glow: rgba(82, 86, 240, 0.18);
+
+  --success: #1fa84a;
+  --success-container: rgba(31, 168, 74, 0.12);
+
+  --surface: #ffffff;
+  --surface-dim: #eeeefb;
+  --surface-low: #ffffff;            /* cartões brancos sobre fundo lavanda */
+  --surface-container: #f1f1fa;
+  --surface-container-high: #e8e8f5;
+  --surface-container-highest: #dcdcee;
+
+  --on-surface: #15151c;
+  --on-surface-variant: #6a6a7c;
+  --background: #eeeefb;
+
+  --outline: #8a8a9c;
+  --outline-variant: #cfcfe3;
+  --error: #e5343a;
+  --error-container: #ffdad8;
+
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(20, 20, 60, 0.07);
+
+  --card-shadow: 0 1px 2px rgba(30, 30, 90, 0.06), 0 6px 20px rgba(30, 30, 90, 0.05);
 }
 
 @theme {
-  /* Font families */
-  --font-headline: "Manrope", sans-serif;
-  --font-body:     "Inter", sans-serif;
-  --font-label:    "Space Grotesk", sans-serif;
+  /* Tipografia: uma única família, como no modelo */
+  --font-headline: "Inter", system-ui, sans-serif;
+  --font-body:     "Inter", system-ui, sans-serif;
+  --font-label:    "Inter", system-ui, sans-serif;
+
+  /* Raios mais generosos (afetam rounded-lg/xl/2xl/3xl em todo o app) */
+  --radius-lg:  0.875rem;
+  --radius-xl:  1.125rem;
+  --radius-2xl: 1.5rem;
+  --radius-3xl: 2rem;
 
   /* === Dynamic Color Tokens === */
   --color-primary-fixed:              var(--primary-fixed);
   --color-primary-fixed-dim:          var(--primary-fixed-dim);
   --color-on-primary:                 var(--on-primary);
-  
+  --color-success:                    var(--success);
+  --color-success-container:          var(--success-container);
+
   --color-surface:                    var(--surface);
   --color-surface-dim:                var(--surface-dim);
   --color-surface-container-low:      var(--surface-low);
@@ -77,15 +102,14 @@
   --color-on-surface:                 var(--on-surface);
   --color-on-surface-variant:         var(--on-surface-variant);
   --color-background:                 var(--background);
-  
+
   --color-outline:                    var(--outline);
   --color-outline-variant:            var(--outline-variant);
   --color-error:                      var(--error);
   --color-error-container:            var(--error-container);
-  
-  /* Keep standard Stitch colors for mixed states */
-  --color-secondary-container:        #454747;
-  --color-secondary:                  #c6c6c6;
+
+  --color-secondary-container:        var(--surface-container-high);
+  --color-secondary:                  var(--on-surface-variant);
 }
 
 /* Material Symbols */
@@ -99,15 +123,85 @@
   font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
 }
 
+/* Barra translúcida (header / nav) — blur sutil, sem brilho */
 .glass-panel {
   background: var(--glass-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--glass-border);
 }
 
+/* Sem neon: mantém a classe para não quebrar o markup existente */
 .text-glow {
-  text-shadow: 0 0 12px var(--primary-glow);
+  text-shadow: none;
+}
+
+/* Cartão padrão do app (fundo sólido, sombra só no modo claro) */
+.app-card {
+  background: var(--surface-low);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--card-shadow);
+}
+
+/* Cartão de saldo em gradiente índigo (herói do Painel) */
+.balance-card {
+  position: relative;
+  overflow: hidden;
+  color: #fff;
+  border-radius: var(--radius-2xl);
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(255, 255, 255, 0.22) 0%, transparent 55%),
+    radial-gradient(90% 80% at 0% 100%, rgba(20, 22, 120, 0.55) 0%, transparent 60%),
+    linear-gradient(135deg, #6a6ef8 0%, #4a4ee3 55%, #3a3dc4 100%);
+  box-shadow: 0 12px 32px -12px rgba(82, 86, 240, 0.55);
+}
+.balance-card::after {
+  /* textura de pontos, como no cartão do modelo */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1.4px);
+  background-size: 7px 7px;
+  -webkit-mask-image: linear-gradient(115deg, transparent 35%, #000 75%);
+  mask-image: linear-gradient(115deg, transparent 35%, #000 75%);
+  pointer-events: none;
+}
+
+/* Rótulos: sentence-case e tamanho legível (antes: caixa-alta 9–10px com espaçamento largo).
+   Estilo sem camada vence os utilitários do Tailwind sem precisar de !important. */
+.font-label {
+  text-transform: none;
+  letter-spacing: 0.005em;
+  font-size: 0.75rem;
+}
+
+/* Controle segmentado em pílula (abas "Cartões e contas | Economias | Créditos" do modelo) */
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-container);
+}
+.segmented > button {
+  flex: 1;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  transition: background-color 0.2s, color 0.2s;
+}
+.segmented > button[aria-pressed="true"],
+.segmented > button.is-active {
+  background: var(--primary-fixed);
+  color: var(--on-primary);
+}
+
+/* Barras de rolagem discretas (evita a barra branca no modo escuro) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--outline-variant) transparent;
 }
 
 @layer base {
@@ -118,7 +212,12 @@
   body {
     background-color: var(--background);
     color: var(--on-surface);
-    font-family: "Inter", sans-serif;
+    font-family: "Inter", system-ui, sans-serif;
     min-height: 100dvh;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.015em;
   }
 }

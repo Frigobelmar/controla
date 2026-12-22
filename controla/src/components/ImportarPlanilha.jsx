@@ -387,7 +387,7 @@ const ImportarPlanilha = forwardRef(({ onImported }, ref) => {
                             {r.tipo === 'RECEBER' ? 'Receita' : 'Despesa'}
                           </span>
                         </td>
-                        <td className={`px-4 py-2.5 font-headline font-bold ${r.tipo === 'RECEBER' ? 'text-primary-fixed' : 'text-error'}`}>
+                        <td className={`px-4 py-2.5 font-headline font-bold ${r.tipo === 'RECEBER' ? 'text-success' : 'text-error'}`}>
                           {Number(r.valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
                         </td>
                         <td className="px-4 py-2.5">

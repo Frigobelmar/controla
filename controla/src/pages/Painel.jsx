@@ -1,23 +1,90 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Icon from '../components/Icon';
 import { useAuth } from '../contexts/AuthContext';
-import { getSummaryStats, getUpcomingTransactions, getUpcomingEvents } from '../lib/database';
+import { getSummaryStats, getTransactions, getEventsByDateRange, getMonthRange } from '../lib/database';
 import { useTransactionsRealtime } from '../hooks/useTransactionsRealtime';
 import { formatDate } from '../lib/utils';
 
 const today = new Date().toLocaleDateString('sv-SE');
+const currentMonth = today.slice(0, 7); // 'YYYY-MM'
+
+// Avança/volta meses ('YYYY-MM'), virando o ano automaticamente
+const shiftMonth = (month, delta) => {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+const monthLabel = (month, opts = { month: 'long', year: 'numeric' }) =>
+  new Date(`${month}-15T12:00:00`).toLocaleDateString('pt-BR', opts);
 
 const formatCurrency = (val) =>
   Number(val).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 const getEventStyles = (tipo) => {
   const mapping = {
-    'REUNIAO_CLIENTE': { dot: 'bg-primary-fixed border-primary-fixed', card: 'bg-primary-fixed/5 border-primary-fixed/20 shadow-[0_0_15px_rgba(var(--primary-glow),0.1)]', text: 'text-primary-fixed' },
-    'PRAZO_ENTREGA':   { dot: 'bg-error border-error', card: 'bg-error/5 border-error/20', text: 'text-error' },
-    'PESSOAL':         { dot: 'bg-on-surface-variant border-on-surface-variant', card: 'bg-surface-container-high border-outline-variant/20', text: 'text-on-surface-variant' },
-    'PROFISSIONAL':    { dot: 'bg-primary-fixed/60 border-primary-fixed/60', card: 'bg-surface-container-low border-outline-variant/10', text: 'text-on-surface/80' }
+    'REUNIAO_CLIENTE': { dot: 'bg-primary-fixed', text: 'text-primary-fixed' },
+    'PRAZO_ENTREGA':   { dot: 'bg-error',         text: 'text-error' },
+    'PESSOAL':         { dot: 'bg-on-surface-variant', text: 'text-on-surface-variant' },
+    'PROFISSIONAL':    { dot: 'bg-primary-fixed/60',   text: 'text-on-surface-variant' },
   };
   return mapping[tipo] || mapping['PROFISSIONAL'];
+};
+
+// Cabeçalho de seção: título em negrito + seta, como "Últimas transações ›" no modelo
+const SectionTitle = ({ children, onClick, action }) => (
+  <div className="flex justify-between items-center mb-3 px-1">
+    <h3 className="font-headline font-bold text-lg text-on-surface">{children}</h3>
+    {onClick && (
+      <button
+        onClick={onClick}
+        className="flex items-center gap-0.5 text-sm font-medium text-primary-fixed active:opacity-60"
+      >
+        {action}
+        <Icon name="chevron_right" style={{ fontSize: 20 }} />
+      </button>
+    )}
+  </div>
+);
+
+const Spinner = () => (
+  <div className="py-14 flex justify-center">
+    <div className="w-8 h-8 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin" />
+  </div>
+);
+
+const EmptyState = ({ icon, text, actionLabel, onAction }) => (
+  <div className="py-12 text-center app-card border border-dashed border-outline-variant/40">
+    <Icon name={icon} className="text-on-surface-variant/50 mb-2" style={{ fontSize: 36 }} />
+    <p className="text-on-surface-variant text-sm">{text}</p>
+    <button onClick={onAction} className="mt-3 text-primary-fixed text-sm font-semibold active:opacity-60">
+      {actionLabel}
+    </button>
+  </div>
+);
+
+// Tile de acesso rápido: ícone em círculo tingido + rótulo curto
+const QuickAction = ({ icon, label, onClick, tint = 'primary', filled = false }) => {
+  const tints = {
+    primary: 'bg-primary-fixed/15 text-primary-fixed',
+    success: 'bg-success/15 text-success',
+    error:   'bg-error/15 text-error',
+  };
+  return (
+    <button
+      onClick={onClick}
+      className={`flex flex-col items-center gap-2.5 py-4 px-2 rounded-2xl active:scale-95 transition-transform duration-200 ${
+        filled ? 'bg-primary-fixed text-on-primary' : 'app-card'
+      }`}
+    >
+      <span className={`w-11 h-11 rounded-full flex items-center justify-center ${filled ? 'bg-white/20 text-on-primary' : tints[tint]}`}>
+        <Icon name={icon} style={{ fontSize: 22 }} />
+      </span>
+      <span className={`text-[13px] font-medium leading-tight text-center ${filled ? 'text-on-primary' : 'text-on-surface'}`}>
+        {label}
+      </span>
+    </button>
+  );
 };
 
 const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
@@ -26,156 +93,207 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
   const [transactions, setTransactions] = useState([]);
   const [events, setEvents]           = useState([]);
   const [loading, setLoading]         = useState(true);
+  const [month, setMonth]             = useState(currentMonth);
+  const requestId = useRef(0); // descarta respostas de meses já trocados (cliques rápidos nas setas)
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!user) return;
+    const myRequest = ++requestId.current;
     if (!silent) setLoading(true);
     try {
+      const { start, end } = getMonthRange(month);
       const [statsData, txData, evData] = await Promise.all([
-        getSummaryStats(user.id),
-        getUpcomingTransactions(user.id, 8),
-        getUpcomingEvents(user.id, 6),
+        getSummaryStats(user.id, month),
+        getTransactions(user.id, { startDate: start, endDate: end }),
+        getEventsByDateRange(user.id, start, end),
       ]);
+      if (myRequest !== requestId.current) return;
+
+      // Pendentes primeiro (o que ainda vence), depois os já pagos
+      const ordered = [...(txData ?? [])].sort((a, b) => {
+        const aPago = a.status === 'PAGO' ? 1 : 0;
+        const bPago = b.status === 'PAGO' ? 1 : 0;
+        if (aPago !== bPago) return aPago - bPago;
+        return aPago
+          ? b.data_vencimento.localeCompare(a.data_vencimento)
+          : a.data_vencimento.localeCompare(b.data_vencimento);
+      });
+
       setStats(statsData);
-      setTransactions(txData);
-      setEvents(evData);
+      setTransactions(ordered);
+      setEvents((evData ?? []).slice(0, 6));
     } catch (err) {
       console.error('Erro ao carregar painel:', err);
     } finally {
-      if (!silent) setLoading(false);
+      // só a requisição mais recente encerra o loading (inclusive um refresh silencioso que a tenha substituído)
+      if (myRequest === requestId.current) setLoading(false);
     }
-  }, [user]);
+  }, [user, month]);
 
   useEffect(() => { load(); }, [load]);
 
   // Atualiza saldo e lançamentos em tempo real, sem precisar recarregar a página
   useTransactionsRealtime(user?.id, () => load({ silent: true }));
 
-  return (
-    <main className="pt-24 pb-32 px-6 max-w-7xl mx-auto">
+  const isCurrentMonth = month === currentMonth;
+  const saldoMes = stats.saldoTotal ?? stats.saldo ?? 0;
+  const saldoAnterior = stats.saldoAnterior ?? 0;
+  const saldo = stats.saldoAcumulado ?? saldoMes;
+  const saldoPositivo = saldo >= 0;
 
-      {/* ── Hero: Saldo Total ── */}
-      <section className="mb-12">
-        <div className="flex flex-col md:flex-row gap-6">
-          <div className="flex-1 p-8 rounded-xl bg-surface-container-low relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-64 h-64 bg-primary-fixed/5 rounded-full blur-3xl -mr-20 -mt-20" />
-            <p className="font-label text-xs uppercase tracking-[0.2em] text-on-surface-variant mb-2">Saldo Total</p>
-            <h2 className="font-headline font-extrabold text-on-surface tracking-[-0.04em] mb-4 text-4xl md:text-5xl">
-              <span className={`text-glow ${stats.saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
-                {loading ? '...' : formatCurrency(stats.saldoTotal ?? stats.saldo)}
-              </span>
+  return (
+    <main className="pt-20 pb-28 px-5 max-w-5xl mx-auto">
+
+      {/* ── Navegação de mês: saldo e lançamentos passam de mês em mês ── */}
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-1 app-card !rounded-full px-1.5 py-1">
+          <button
+            onClick={() => setMonth((m) => shiftMonth(m, -1))}
+            aria-label="Mês anterior"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:scale-90 transition"
+          >
+            <Icon name="chevron_left" style={{ fontSize: 24 }} />
+          </button>
+          <span className="min-w-[10.5rem] text-center text-sm font-semibold text-on-surface first-letter:uppercase select-none">
+            {monthLabel(month)}
+          </span>
+          <button
+            onClick={() => setMonth((m) => shiftMonth(m, 1))}
+            aria-label="Próximo mês"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:scale-90 transition"
+          >
+            <Icon name="chevron_right" style={{ fontSize: 24 }} />
+          </button>
+        </div>
+        {!isCurrentMonth && (
+          <button
+            onClick={() => setMonth(currentMonth)}
+            className="text-sm font-semibold text-primary-fixed px-3 py-2 rounded-full bg-primary-fixed/10 active:opacity-60"
+          >
+            Voltar a hoje
+          </button>
+        )}
+      </div>
+
+      {/* ── Hero: cartão de saldo + receitas/despesas ── */}
+      <section className="mb-7 grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div className="balance-card md:col-span-3 p-6 min-h-[168px] flex flex-col justify-between gap-6">
+          <div className="relative z-10 flex items-start justify-between">
+            <p className="text-sm font-medium text-white/80">Saldo acumulado</p>
+          </div>
+          <div className="relative z-10">
+            <h2 className="font-headline font-extrabold tracking-[-0.03em] text-[2rem] sm:text-4xl leading-none">
+              {loading ? '...' : formatCurrency(saldo)}
             </h2>
-            <div className={`flex items-center gap-2 text-sm font-medium ${stats.saldoTotal >= 0 ? 'text-primary-fixed-dim' : 'text-error/70'}`}>
-              <Icon name={stats.saldoTotal >= 0 ? 'trending_up' : 'trending_down'} className="text-sm" />
-              <span>Mês atual · {new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}</span>
+            <div className="flex items-center gap-1.5 mt-3 text-sm text-white/80">
+              <Icon name={saldoPositivo ? 'trending_up' : 'trending_down'} style={{ fontSize: 18 }} />
+              <span>{saldoPositivo ? 'Saldo positivo previsto' : 'Saldo negativo previsto'}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/15 text-xs">
+              <div>
+                <p className="text-white/70">Veio do mês anterior</p>
+                <p className="font-semibold text-sm mt-0.5">{loading ? '...' : formatCurrency(saldoAnterior)}</p>
+              </div>
+              <div>
+                <p className="text-white/70">Resultado do mês</p>
+                <p className="font-semibold text-sm mt-0.5">{loading ? '...' : formatCurrency(saldoMes)}</p>
+              </div>
             </div>
           </div>
-          <div className="flex flex-col gap-4 w-full md:w-80">
-            <div className="p-6 rounded-xl glass-panel border border-outline-variant/10">
-              <div className="flex justify-between items-start mb-4">
-                <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Receitas</span>
-                <Icon name="arrow_upward" className="text-primary-fixed" />
-              </div>
-              <p className="font-headline font-bold text-2xl text-primary-fixed">
+        </div>
+
+        <div className="md:col-span-2 grid grid-cols-2 md:grid-cols-1 gap-4">
+          <div className="app-card p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full bg-success/15 text-success flex items-center justify-center shrink-0">
+                <Icon name="south_west" style={{ fontSize: 18 }} />
+              </span>
+              <span className="text-sm text-on-surface-variant">Receitas</span>
+            </div>
+            <div>
+              <p className="font-headline font-bold text-xl text-success leading-tight">
                 {loading ? '...' : formatCurrency(stats.receitasTotal ?? stats.receitas)}
               </p>
+              <p className="text-on-surface-variant text-[11px] mt-1">
+                Recebido: <span className="text-on-surface font-semibold">{loading ? '...' : formatCurrency(stats.receitas)}</span>
+              </p>
             </div>
-            <div className="p-6 rounded-xl glass-panel">
-              <div className="flex justify-between items-start mb-4">
-                <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Despesas</span>
-                <Icon name="arrow_downward" className="text-error" />
-              </div>
-              <p className="font-headline font-bold text-2xl text-error">
+          </div>
+          <div className="app-card p-4 flex flex-col justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full bg-error/15 text-error flex items-center justify-center shrink-0">
+                <Icon name="north_east" style={{ fontSize: 18 }} />
+              </span>
+              <span className="text-sm text-on-surface-variant">Despesas</span>
+            </div>
+            <div>
+              <p className="font-headline font-bold text-xl text-error leading-tight">
                 {loading ? '...' : formatCurrency(stats.despesasTotal ?? stats.despesas)}
+              </p>
+              <p className="text-on-surface-variant text-[11px] mt-1">
+                Pago: <span className="text-on-surface font-semibold">{loading ? '...' : formatCurrency(stats.despesas)}</span>
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── Quick Actions ── */}
-      <section className="mb-16">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          <button onClick={() => openTransaction('expense')} className="flex flex-col items-center justify-center p-6 rounded-xl bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/10 hover:border-outline-variant/20 hover:bg-surface-container-high transition-all group active:scale-95 duration-300 shadow-sm">
-            <Icon name="outbox" className="text-error mb-3 group-hover:scale-110 transition-transform" />
-            <span className="font-label text-[10px] uppercase tracking-[0.2em] font-bold text-on-surface-variant group-hover:text-on-surface transition-colors">Despesa</span>
-          </button>
-          <button onClick={() => openTransaction('income')} className="flex flex-col items-center justify-center p-6 rounded-xl bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/10 hover:border-outline-variant/20 hover:bg-surface-container-high transition-all group active:scale-95 duration-300 shadow-sm">
-            <Icon name="move_to_inbox" className="text-primary-fixed mb-3 group-hover:scale-110 transition-transform" />
-            <span className="font-label text-[10px] uppercase tracking-[0.2em] font-bold text-on-surface-variant group-hover:text-on-surface transition-colors">Receita</span>
-          </button>
-          <button onClick={openTask} className="flex flex-col items-center justify-center p-6 rounded-xl bg-surface-container-high/50 backdrop-blur-md border border-outline-variant/10 hover:border-outline-variant/20 hover:bg-surface-container-high transition-all group active:scale-95 duration-300 shadow-sm">
-            <Icon name="add_task" className="text-on-surface mb-3 group-hover:scale-110 transition-transform" />
-            <span className="font-label text-[10px] uppercase tracking-[0.2em] font-bold text-on-surface-variant group-hover:text-on-surface transition-colors">Nova Tarefa</span>
-          </button>
-          <button onClick={openAI} className="flex flex-col items-center justify-center p-6 rounded-xl bg-primary-fixed border border-primary-fixed/30 hover:brightness-110 transition-all group active:scale-95 relative overflow-hidden shadow-[0_0_20px_rgba(var(--primary-glow),0.2)]">
-            <div className="absolute inset-0 bg-gradient-to-tr from-white/20 to-transparent opacity-50" />
-            <Icon name="smart_toy" className="text-on-primary mb-3 group-hover:scale-110 transition-transform" style={{ fontVariationSettings: "'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24" }} />
-            <span className="font-label text-[10px] uppercase tracking-[0.2em] font-bold text-on-primary">Agente IA</span>
-          </button>
-          <button className="flex items-center justify-center p-6 rounded-xl bg-surface-container-high border border-outline-variant/10 col-span-2 md:col-span-1 hover:border-outline-variant/20 hover:bg-surface-container transition-all active:scale-95 duration-300">
-            <Icon name="more_horiz" className="text-on-surface-variant" />
-          </button>
+      {/* ── Acesso rápido ── */}
+      <section className="mb-8">
+        <SectionTitle>Acesso rápido</SectionTitle>
+        <div className="grid grid-cols-4 gap-3">
+          <QuickAction icon="remove" label="Despesa" tint="error"   onClick={() => openTransaction('expense')} />
+          <QuickAction icon="add"    label="Receita" tint="success" onClick={() => openTransaction('income')} />
+          <QuickAction icon="add_task" label="Tarefa" tint="primary" onClick={openTask} />
+          <QuickAction icon="smart_toy" label="Agente IA" filled onClick={openAI} />
         </div>
       </section>
 
-      {/* ── Main content grid ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
+      {/* ── Conteúdo principal ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
-        {/* Left: Contas e Pagamentos */}
+        {/* Contas e pagamentos */}
         <section className="lg:col-span-7">
-          <div className="flex justify-between items-end mb-6">
-            <h3 className="font-headline font-bold text-2xl text-on-surface tracking-tight">Contas e Pagamentos</h3>
-            <button
-              onClick={() => setTab('financeiro')}
-              className="font-label text-[10px] uppercase tracking-widest text-primary-fixed hover:underline transition-all"
-            >
-              Ver tudo
-            </button>
-          </div>
+          <SectionTitle onClick={() => setTab('financeiro')} action="Ver tudo">Contas e pagamentos</SectionTitle>
 
           {loading ? (
-            <div className="py-16 flex justify-center">
-              <div className="w-8 h-8 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin" />
-            </div>
+            <Spinner />
           ) : transactions.length === 0 ? (
-            <div className="py-16 text-center bg-surface-container-low rounded-2xl border border-dashed border-outline-variant/20">
-              <Icon name="payments" className="text-on-surface-variant/40 text-4xl mb-3" />
-              <p className="text-on-surface-variant text-sm">Nenhum lançamento para hoje ou próximos dias.</p>
-              <button onClick={() => openTransaction('expense')} className="mt-3 text-primary-fixed font-label text-[10px] uppercase tracking-widest font-bold hover:underline">
-                Adicionar lançamento
-              </button>
-            </div>
+            <EmptyState
+              icon="payments"
+              text={`Nenhum lançamento em ${monthLabel(month, { month: 'long' })}.`}
+              actionLabel="Adicionar lançamento"
+              onAction={() => openTransaction('expense')}
+            />
           ) : (
-            <div className="space-y-3">
+            <div className="app-card divide-y divide-outline-variant/20 overflow-hidden">
               {transactions.map((t) => {
                 const isReceita = t.tipo === 'RECEBER';
+                const isPago = t.status === 'PAGO';
                 const vence = formatDate(t.data_vencimento);
                 const isHoje = vence === 'Hoje';
                 return (
-                  <div key={t.id} className="flex items-center justify-between p-4 bg-surface-container-low rounded-xl hover:bg-surface-container transition-colors cursor-pointer group">
-                    <div className="flex items-center gap-4">
-                      <div className={`w-10 h-10 flex items-center justify-center rounded-lg shrink-0 ${isReceita ? 'bg-primary-fixed/10 text-primary-fixed' : 'bg-error/10 text-error'}`}>
-                        <Icon name={t.categorias?.icone || (isReceita ? 'add_circle' : 'remove_circle')} className="text-[18px]" />
+                  <div key={t.id} className="flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-surface-container/60 transition-colors cursor-pointer">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className={`w-11 h-11 flex items-center justify-center rounded-full shrink-0 ${isReceita ? 'bg-success/15 text-success' : 'bg-primary-fixed/15 text-primary-fixed'}`}>
+                        <Icon name={t.categorias?.icone || (isReceita ? 'add_circle' : 'remove_circle')} style={{ fontSize: 20 }} />
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="font-body font-semibold text-on-surface text-sm leading-tight">{t.descricao}</p>
-                          {t.anexos?.length > 0 && <span className="text-[10px] opacity-40">📎</span>}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-semibold text-on-surface text-sm leading-tight truncate">{t.descricao}</p>
+                          {t.anexos?.length > 0 && <Icon name="attach_file" className="text-on-surface-variant/60" style={{ fontSize: 14 }} />}
                         </div>
-                        <p className="text-on-surface-variant text-xs mt-0.5">
-                          {t.categorias?.nome || 'Sem categoria'} • <span className={t.status === 'PAGO' ? 'text-primary-fixed' : 'text-error'}>{t.status === 'PAGO' ? 'PAGO' : 'PENDENTE'}</span>
+                        <p className="text-on-surface-variant text-xs mt-0.5 truncate">
+                          {t.categorias?.nome || 'Sem categoria'} · <span className={isPago ? 'text-success font-medium' : 'text-on-surface-variant'}>{isPago ? 'Pago' : 'Pendente'}</span>
                         </p>
                       </div>
                     </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0 ml-3">
-                      <p className={`font-headline font-bold text-sm ${isReceita ? 'text-primary-fixed' : 'text-error'} ${t.status !== 'PAGO' ? 'opacity-60' : ''}`}>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <p className={`font-headline font-bold text-sm ${isReceita ? 'text-success' : 'text-on-surface'} ${!isPago ? 'opacity-70' : ''}`}>
                         {isReceita ? '+' : '-'} {formatCurrency(t.valor)}
                       </p>
-                      <span className={`font-label text-[9px] uppercase tracking-widest px-2 py-0.5 rounded-full ${
-                        isHoje
-                          ? 'bg-error/15 text-error font-bold'
-                          : 'bg-surface-container-high text-on-surface-variant'
+                      <span className={`text-[11px] px-2 py-0.5 rounded-full ${
+                        isHoje ? 'bg-error/15 text-error font-semibold' : 'text-on-surface-variant'
                       }`}>
                         {vence}
                       </span>
@@ -187,66 +305,52 @@ const Painel = ({ setTab, openTransaction, openAI, openTask }) => {
           )}
         </section>
 
-        {/* Right: Agenda de Hoje */}
+        {/* Agenda */}
         <section className="lg:col-span-5">
-          <div className="flex justify-between items-end mb-6">
-            <h3 className="font-headline font-bold text-2xl text-on-surface tracking-tight">Agenda</h3>
-            <button
-              onClick={() => setTab('agenda')}
-              className="font-label text-[10px] uppercase tracking-widest text-primary-fixed hover:underline transition-all"
-            >
-              {new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' })}
-            </button>
-          </div>
+          <SectionTitle
+            onClick={() => setTab('agenda')}
+            action={monthLabel(month, { month: 'short' }).replace('.', '')}
+          >
+            Agenda
+          </SectionTitle>
 
           {loading ? (
-            <div className="py-16 flex justify-center">
-              <div className="w-8 h-8 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin" />
-            </div>
+            <Spinner />
           ) : events.length === 0 ? (
-            <div className="py-16 text-center bg-surface-container-low rounded-2xl border border-dashed border-outline-variant/20">
-              <Icon name="event" className="text-on-surface-variant/40 text-4xl mb-3" />
-              <p className="text-on-surface-variant text-sm">Sem eventos agendados.</p>
-              <button onClick={() => setTab('agenda')} className="mt-3 text-primary-fixed font-label text-[10px] uppercase tracking-widest font-bold hover:underline">
-                Abrir agenda
-              </button>
-            </div>
+            <EmptyState
+              icon="event"
+              text={`Sem eventos em ${monthLabel(month, { month: 'long' })}.`}
+              actionLabel="Abrir agenda"
+              onAction={() => setTab('agenda')}
+            />
           ) : (
-            <div className="relative pl-7 space-y-4 before:content-[''] before:absolute before:left-[9px] before:top-2 before:bottom-2 before:w-[1px] before:bg-outline-variant/20">
+            <div className="app-card divide-y divide-outline-variant/20 overflow-hidden">
               {events.map((e) => {
                 const eventDateStr = e.data_inicio ? e.data_inicio.split('T')[0] : '';
                 const relativeDay = formatDate(eventDateStr);
                 const isToday = eventDateStr === today;
                 const hora = e.horario || (e.data_inicio ? new Date(e.data_inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '');
                 const styles = getEventStyles(e.tipo);
-                
+
                 return (
-                  <div key={e.id} className="relative group cursor-pointer">
-                    <div className={`absolute -left-7 top-1 w-[19px] h-[19px] rounded-full border-2 transition-colors ${
-                      isToday 
-                        ? 'bg-primary-fixed border-primary-fixed shadow-[0_0_10px_rgba(var(--primary-glow),0.4)]' 
-                        : `${styles.dot} group-hover:brightness-110`
-                    }`} />
-                    <div className={`p-4 rounded-xl transition-all border ${
-                      isToday 
-                        ? 'bg-primary-fixed/5 border-primary-fixed/20 shadow-sm' 
-                        : styles.card
-                    } group-hover:scale-[1.01] duration-300`}>
-                      <div className="flex items-center justify-between gap-2 mb-1.5">
-                        <div className="flex items-center gap-2">
-                          <span className={`font-label text-[10px] uppercase tracking-widest font-bold ${isToday ? 'text-primary-fixed' : styles.text}`}>
-                            {relativeDay === 'Hoje' ? '' : `${relativeDay} • `}{hora}
-                          </span>
+                  <div key={e.id} className="flex gap-3 px-4 py-3.5 hover:bg-surface-container/60 transition-colors cursor-pointer">
+                    <span className={`mt-1.5 w-2.5 h-2.5 rounded-full shrink-0 ${isToday ? 'bg-primary-fixed' : styles.dot}`} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-xs font-semibold ${isToday ? 'text-primary-fixed' : styles.text}`}>
+                          {relativeDay === 'Hoje' ? '' : `${relativeDay} · `}{hora}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           {e.tag && (
-                            <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-tighter bg-surface-container-highest text-on-surface-variant leading-none">{e.tag}</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-surface-container-high text-on-surface-variant leading-none">{e.tag}</span>
+                          )}
+                          {isToday && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-fixed text-on-primary leading-none">Hoje</span>
                           )}
                         </div>
-                        {isToday && (
-                          <span className="font-label text-[8px] uppercase tracking-widest px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary font-extrabold animate-pulse">HOJE</span>
-                        )}
                       </div>
-                      <h4 className={`font-body font-semibold text-sm ${isToday ? 'text-on-surface' : 'text-on-surface/90'}`}>{e.titulo}</h4>
-                      {e.descricao && <p className="text-on-surface-variant text-xs mt-1 leading-relaxed line-clamp-2">{e.descricao}</p>}
+                      <h4 className="font-semibold text-sm text-on-surface mt-1 truncate">{e.titulo}</h4>
+                      {e.descricao && <p className="text-on-surface-variant text-xs mt-0.5 leading-relaxed line-clamp-2">{e.descricao}</p>}
                     </div>
                   </div>
                 );

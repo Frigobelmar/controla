@@ -52,7 +52,7 @@ const App = () => {
   };
 
   return (
-    <div className={`font-body text-on-surface antialiased bg-primary-fixed/5 min-h-screen relative overflow-x-hidden ${isDarkMode ? '' : 'light-mode'}`}>
+    <div className={`font-body text-on-surface antialiased bg-background min-h-screen relative overflow-x-hidden ${isDarkMode ? '' : 'light-mode'}`}>
       <Header isDarkMode={isDarkMode} toggleTheme={toggleTheme} onLogoClick={() => setActiveTab('painel')} />
       {renderPage()}
       <BottomNav active={activeTab} onChange={setActiveTab} />

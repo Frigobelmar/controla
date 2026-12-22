@@ -524,19 +524,55 @@ export async function getTasks(userId) {
 /**
  * Dashboard Stats
  */
-export async function getSummaryStats(userId) {
-  // Pega as transações do mês atual para os cards
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  const startISO = startOfMonth.toLocaleDateString('sv-SE');
+/**
+ * Intervalo [início, fim] (YYYY-MM-DD) de um mês no formato 'YYYY-MM'.
+ */
+export function getMonthRange(month) {
+  const [y, m] = month.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate(); // dia 0 do mês seguinte = último dia deste
+  return { start: `${month}-01`, end: `${month}-${String(last).padStart(2, '0')}` };
+}
 
-  const { data, error } = await supabase
+/**
+ * Resumo financeiro.
+ * - Sem `month`: comportamento original (do 1º dia do mês atual em diante) — usado pelo Financeiro.
+ * - Com `month` ('YYYY-MM'): só aquele mês, e `saldoAnterior` traz o que sobrou (pago) dos meses
+ *   anteriores, para o saldo passar de um mês para o outro de forma contínua.
+ */
+export async function getSummaryStats(userId, month) {
+  let query = supabase
     .from('transacoes_financeiras')
     .select('valor, tipo, status')
-    .eq('user_id', userId)
-    .gte('data_vencimento', startISO);
+    .eq('user_id', userId);
 
+  if (month) {
+    const { start, end } = getMonthRange(month);
+    query = query.gte('data_vencimento', start).lte('data_vencimento', end);
+  } else {
+    // Pega as transações do mês atual (e seguintes) para os cards
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    query = query.gte('data_vencimento', startOfMonth.toLocaleDateString('sv-SE'));
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
+
+  // Saldo transportado: tudo que já foi pago antes do mês selecionado
+  let saldoAnterior = 0;
+  if (month) {
+    const { start } = getMonthRange(month);
+    const { data: prev, error: prevError } = await supabase
+      .from('transacoes_financeiras')
+      .select('valor, tipo')
+      .eq('user_id', userId)
+      .eq('status', 'PAGO')
+      .lt('data_vencimento', start);
+    if (prevError) throw prevError;
+    saldoAnterior = (prev ?? []).reduce(
+      (acc, t) => acc + (t.tipo === 'RECEBER' ? 1 : -1) * parseFloat(t.valor), 0
+    );
+  }
 
   // Valores Pagos
   const receitasPagas = data
@@ -568,7 +604,9 @@ export async function getSummaryStats(userId) {
     despesasPendentes,
     receitasTotal,
     despesasTotal,
-    saldoTotal: receitasTotal - despesasTotal
+    saldoTotal: receitasTotal - despesasTotal,
+    saldoAnterior,
+    saldoAcumulado: saldoAnterior + (receitasTotal - despesasTotal)
   };
 }
 

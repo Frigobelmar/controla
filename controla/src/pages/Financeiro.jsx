@@ -603,15 +603,15 @@ const Financeiro = ({ setTab, openTransaction }) => {
                 <p className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Saldo Previsto</p>
                 <div className="text-right">
                   <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant">Atual (Pago)</p>
-                  <p className={`font-bold text-xs ${stats.saldo >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+                  <p className={`font-bold text-xs ${stats.saldo >= 0 ? 'text-success' : 'text-error'}`}>
                     {loading ? '...' : formatCurrency(stats.saldo)}
                   </p>
                 </div>
               </div>
-              <p className={`font-headline font-extrabold text-2xl text-glow tracking-[-0.04em] ${stats.saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+              <p className={`font-headline font-extrabold text-2xl text-glow tracking-[-0.04em] ${stats.saldoTotal >= 0 ? 'text-success' : 'text-error'}`}>
                 {loading ? '...' : formatCurrency(stats.saldoTotal ?? stats.saldo)}
               </p>
-              <div className={`flex items-center gap-1.5 mt-1 text-xs ${stats.saldoTotal >= 0 ? 'text-primary-fixed-dim' : 'text-error/70'}`}>
+              <div className={`flex items-center gap-1.5 mt-1 text-xs ${stats.saldoTotal >= 0 ? 'text-success' : 'text-error/70'}`}>
                 <Icon name={stats.saldoTotal >= 0 ? 'trending_up' : 'trending_down'} className="text-sm" />
                 <span>{stats.saldoTotal >= 0 ? 'Positivo previsto' : 'Negativo previsto'}</span>
               </div>
@@ -620,13 +620,13 @@ const Financeiro = ({ setTab, openTransaction }) => {
             <div className="p-4 rounded-xl glass-panel border border-outline-variant/10">
               <div className="flex justify-between items-start mb-1">
                 <span className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant">Receitas (Total)</span>
-                <Icon name="arrow_upward" className="text-primary-fixed text-sm" />
+                <Icon name="arrow_upward" className="text-success text-sm" />
               </div>
               <p className="font-headline font-bold text-xl text-on-surface mb-1.5">
                 {loading ? '...' : formatCurrency(stats.receitasTotal ?? stats.receitas)}
               </p>
               <div className="flex justify-between text-[11px] font-medium border-t border-outline-variant/10 pt-1.5">
-                <span className="text-on-surface-variant">Recebido: <span className="text-primary-fixed">{loading ? '...' : formatCurrency(stats.receitas)}</span></span>
+                <span className="text-on-surface-variant">Recebido: <span className="text-success">{loading ? '...' : formatCurrency(stats.receitas)}</span></span>
                 <span className="text-on-surface-variant">Pendente: <span className="text-on-surface">{loading ? '...' : formatCurrency(stats.receitasPendentes ?? 0)}</span></span>
               </div>
             </div>
@@ -808,7 +808,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                             <div className="flex items-center gap-2">
                               <p className="font-body font-semibold text-on-surface text-sm truncate">{t.descricao}</p>
                               {t.status === 'PAGO' && (
-                                <span className="shrink-0 text-[9px] font-bold uppercase tracking-widest bg-primary-fixed/10 text-primary-fixed px-1.5 py-0.5 rounded-md">Pago</span>
+                                <span className="shrink-0 text-[9px] font-bold uppercase tracking-widest bg-success/10 text-success px-1.5 py-0.5 rounded-md">Pago</span>
                               )}
                             </div>
                             <div className="flex items-center gap-1.5 text-on-surface-variant text-xs">
@@ -834,7 +834,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                         {/* Lado direito — valor + botão pagar */}
                         <div className="flex items-center gap-3 shrink-0 ml-3">
                           <p className={`font-headline font-bold text-sm ${
-                            t.tipo === 'RECEBER' ? 'text-primary-fixed' : 'text-error'
+                            t.tipo === 'RECEBER' ? 'text-success' : 'text-error'
                           } ${t.status === 'PAGO' ? 'opacity-50 line-through' : ''}`}>
                             {t.tipo === 'RECEBER' ? '+' : '-'} {formatCurrency(t.valor)}
                           </p>
@@ -928,7 +928,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
                   {catSpending.filter(c => c.tipo === 'receita').length > 0 && (
                     <section>
                       <div className="flex items-center gap-2 mb-4">
-                        <Icon name="arrow_upward" className="text-primary-fixed text-sm" />
+                        <Icon name="arrow_upward" className="text-success text-sm" />
                         <h3 className="font-headline font-bold text-on-surface">Receitas por Categoria</h3>
                       </div>
                       <div className="space-y-3">

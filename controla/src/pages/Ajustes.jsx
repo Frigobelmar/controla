@@ -261,7 +261,7 @@ const Ajustes = () => {
               {/* Saldo consolidado */}
               <div className="mb-4 p-4 rounded-xl bg-primary-fixed/5 border border-primary-fixed/10">
                 <p className="font-label text-[9px] uppercase tracking-widest text-on-surface-variant mb-1">Patrimônio Consolidado</p>
-                <p className={`font-headline font-extrabold text-2xl tracking-tight ${saldoTotal >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+                <p className={`font-headline font-extrabold text-2xl tracking-tight ${saldoTotal >= 0 ? 'text-success' : 'text-error'}`}>
                   {loadingContas ? '...' : formatCurrency(saldoTotal)}
                 </p>
               </div>
@@ -307,7 +307,7 @@ const Ajustes = () => {
                         </div>
                         <p className="text-on-surface-variant text-[10px]">{conta.banco_nome || conta.tipo}</p>
                       </div>
-                      <p className={`font-headline font-bold text-sm flex-shrink-0 ${conta.saldo >= 0 ? 'text-primary-fixed' : 'text-error'}`}>
+                      <p className={`font-headline font-bold text-sm flex-shrink-0 ${conta.saldo >= 0 ? 'text-success' : 'text-error'}`}>
                         {formatCurrency(conta.saldo)}
                       </p>
                       <Icon name="chevron_right" className="text-on-surface-variant text-base flex-shrink-0" />

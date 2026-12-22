@@ -347,19 +347,19 @@ const Login = () => {
   };
 
   return (
-    <div className="min-h-screen bg-primary-fixed/5 flex items-center justify-center p-4 relative overflow-hidden">
+    <div className="min-h-screen bg-background flex items-center justify-center p-4 relative overflow-hidden">
       {/* Decorative Background Elements */}
       <div className="absolute top-[-10%] right-[-10%] w-96 h-96 bg-primary-fixed/10 blur-[120px] rounded-full" />
-      <div className="absolute bottom-[-10%] left-[-10%] w-96 h-96 bg-secondary/10 blur-[120px] rounded-full" />
+      <div className="absolute bottom-[-10%] left-[-10%] w-96 h-96 bg-primary-fixed/10 blur-[120px] rounded-full" />
 
       <motion.div 
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        className="relative w-full max-w-md bg-surface border border-outline-variant/10 rounded-[2.5rem] shadow-2xl p-8 md:p-12"
+        className="relative w-full max-w-md bg-surface border border-outline-variant/10 rounded-3xl shadow-2xl p-8 md:p-12"
       >
         <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 bg-primary-fixed/10 rounded-2xl flex items-center justify-center mb-5 shadow-inner">
-            <Icon name="account_balance_wallet" className="text-3xl text-primary-fixed" />
+          <div className="w-16 h-16 bg-primary-fixed rounded-2xl flex items-center justify-center mb-5 shadow-lg shadow-primary-fixed/30">
+            <Icon name="account_balance_wallet" className="text-3xl text-on-primary" />
           </div>
           <h1 className="font-['Michroma'] tracking-tight text-3xl flex items-center leading-none">
             <span className="text-on-surface">CONTROLA</span>
@@ -374,11 +374,11 @@ const Login = () => {
         </div>
 
         {!isForgotPassword && (
-          <div className="flex bg-on-surface/5 rounded-2xl p-1 mb-8">
+          <div className="flex bg-surface-container rounded-full p-1 mb-8">
             <button
               type="button"
               onClick={() => { setIsSignUp(false); setError(null); }}
-              className={`flex-1 py-3 rounded-xl font-headline font-bold text-sm transition-all ${
+              className={`flex-1 py-3 rounded-full font-headline font-semibold text-sm transition-all ${
                 !isSignUp
                   ? 'bg-primary-fixed text-on-primary shadow'
                   : 'text-on-surface-variant hover:text-on-surface'
@@ -389,7 +389,7 @@ const Login = () => {
             <button
               type="button"
               onClick={() => { setIsSignUp(true); setError(null); }}
-              className={`flex-1 py-3 rounded-xl font-headline font-bold text-sm transition-all ${
+              className={`flex-1 py-3 rounded-full font-headline font-semibold text-sm transition-all ${
                 isSignUp
                   ? 'bg-primary-fixed text-on-primary shadow'
                   : 'text-on-surface-variant hover:text-on-surface'
@@ -411,13 +411,13 @@ const Login = () => {
                   exit={{ opacity: 0, height: 0 }}
                   className="space-y-2 overflow-hidden"
                 >
-                  <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1">Email Cadastrado</label>
+                  <label className="font-label text-xs text-on-surface-variant ml-1">Email Cadastrado</label>
                   <input 
                     type="email" 
                     value={forgotEmail}
                     onChange={(e) => setForgotEmail(e.target.value)}
                     placeholder="seu@email.com"
-                    className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all"
+                    className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed outline-none transition-all"
                   />
                   <p className="text-xs text-on-surface-variant mt-2 text-center opacity-70">
                     Você receberá um código no WhatsApp vinculado a este email.
@@ -433,7 +433,7 @@ const Login = () => {
                 >
                   <div className="p-6 bg-primary-fixed/5 border border-primary-fixed/20 rounded-3xl space-y-4 mb-4">
                     <div className="text-center">
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-primary-fixed">Confirmar Código</p>
+                      <p className="text-xs font-semibold text-primary-fixed">Confirmar Código</p>
                       <p className="text-xs text-on-surface-variant mt-1">Enviamos um código para seu WhatsApp</p>
                     </div>
                     <input 
@@ -445,14 +445,14 @@ const Login = () => {
                     />
                     <div className="flex flex-col items-center gap-3">
                       {forgotTimeLeft > 0 ? (
-                        <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-medium">
+                        <p className="text-xs text-on-surface-variant font-medium">
                           O código expira em <span className="text-primary-fixed font-bold">{forgotTimeLeft}s</span>
                         </p>
                       ) : (
                         <button 
                           type="button"
                           onClick={handleSendForgotCode}
-                          className="text-[10px] font-bold uppercase tracking-widest text-primary-fixed hover:underline flex items-center gap-1"
+                          className="text-xs font-semibold text-primary-fixed hover:underline flex items-center gap-1"
                         >
                           <Icon name="refresh" className="text-xs" />
                           Reenviar Código
@@ -462,14 +462,14 @@ const Login = () => {
                   </div>
 
                   <div className="space-y-2">
-                    <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1">Nova Senha</label>
+                    <label className="font-label text-xs text-on-surface-variant ml-1">Nova Senha</label>
                     <div className="relative">
                       <input 
                         type={showPassword ? "text" : "password"} 
                         value={forgotNewPassword}
                         onChange={(e) => setForgotNewPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 pr-12 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all"
+                        className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 pr-12 text-on-surface font-body focus:border-primary-fixed outline-none transition-all"
                       />
                       <button
                         type="button"
@@ -487,7 +487,7 @@ const Login = () => {
 
             {error && (
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center space-y-2">
-                <p className="text-error text-[10px] font-bold uppercase tracking-widest">{error}</p>
+                <p className="text-error text-xs font-semibold">{error}</p>
               </motion.div>
             )}
 
@@ -509,7 +509,7 @@ const Login = () => {
             <button 
               type="button"
               onClick={() => { setIsForgotPassword(false); setForgotStep(0); setError(null); }}
-              className="w-full text-[10px] uppercase tracking-widest text-on-surface-variant hover:text-primary-fixed text-center opacity-60 hover:opacity-100 transition-opacity mt-4"
+              className="w-full text-xs text-on-surface-variant hover:text-primary-fixed text-center opacity-60 hover:opacity-100 transition-opacity mt-4"
             >
               Voltar para Login
             </button>
@@ -525,51 +525,51 @@ const Login = () => {
                   exit={{ opacity: 0, height: 0 }}
                   className="space-y-2 overflow-hidden"
                 >
-                  <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1">Nome Completo</label>
+                  <label className="font-label text-xs text-on-surface-variant ml-1">Nome Completo</label>
                   <input 
                     type="text" 
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Seu nome"
                     disabled={isVerifying}
-                    className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all disabled:opacity-50"
+                    className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed outline-none transition-all disabled:opacity-50"
                   />
 
-                  <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1 mt-4 block">WhatsApp</label>
+                  <label className="font-label text-xs text-on-surface-variant ml-1 mt-4 block">WhatsApp</label>
                   <input 
                     type="text" 
                     value={whatsapp}
                     onChange={(e) => setWhatsapp(formatWhatsApp(e.target.value))}
                     placeholder="+55 (11) 99999-9999"
                     disabled={isVerifying}
-                    className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all disabled:opacity-50"
+                    className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed outline-none transition-all disabled:opacity-50"
                   />
                 </motion.div>
               )}
             </AnimatePresence>
 
             <div className="space-y-2">
-              <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1">Email</label>
+              <label className="font-label text-xs text-on-surface-variant ml-1">Email</label>
               <input 
                 type="email" 
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="seu@email.com"
                 disabled={isVerifying}
-                className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all disabled:opacity-50"
+                className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 text-on-surface font-body focus:border-primary-fixed outline-none transition-all disabled:opacity-50"
               />
             </div>
 
             {!isVerifying && (
               <div className="space-y-2">
-                <label className="font-label text-[10px] uppercase tracking-widest text-on-surface-variant ml-1">Senha</label>
+                <label className="font-label text-xs text-on-surface-variant ml-1">Senha</label>
                 <div className="relative">
                   <input 
                     type={showPassword ? "text" : "password"} 
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full h-14 bg-on-surface/5 border border-outline-variant/10 rounded-2xl px-5 pr-12 text-on-surface font-body focus:border-primary-fixed/30 outline-none transition-all"
+                    className="w-full h-14 bg-surface-container border border-transparent rounded-2xl px-5 pr-12 text-on-surface font-body focus:border-primary-fixed outline-none transition-all"
                   />
                   <button
                     type="button"
@@ -585,7 +585,7 @@ const Login = () => {
                     <button
                       type="button"
                       onClick={() => { setIsForgotPassword(true); setError(null); }}
-                      className="text-[10px] font-bold uppercase tracking-widest text-primary-fixed hover:underline"
+                      className="text-xs font-semibold text-primary-fixed hover:underline"
                     >
                       Esqueci minha senha
                     </button>
@@ -602,7 +602,7 @@ const Login = () => {
                   className="p-6 bg-primary-fixed/5 border border-primary-fixed/20 rounded-3xl space-y-4"
                 >
                   <div className="text-center">
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-primary-fixed">Confirmar WhatsApp</p>
+                    <p className="text-xs font-semibold text-primary-fixed">Confirmar WhatsApp</p>
                     <p className="text-xs text-on-surface-variant mt-1">Enviamos um código para seu WhatsApp</p>
                   </div>
                   <input 
@@ -615,14 +615,14 @@ const Login = () => {
 
                   <div className="flex flex-col items-center gap-3">
                     {timeLeft > 0 ? (
-                      <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-medium">
+                      <p className="text-xs text-on-surface-variant font-medium">
                         O código expira em <span className="text-primary-fixed font-bold">{timeLeft}s</span>
                       </p>
                     ) : (
                       <button 
                         type="button"
                         onClick={handleSendVerification}
-                        className="text-[10px] font-bold uppercase tracking-widest text-primary-fixed hover:underline flex items-center gap-1"
+                        className="text-xs font-semibold text-primary-fixed hover:underline flex items-center gap-1"
                       >
                         <Icon name="refresh" className="text-xs" />
                         Reenviar Código
@@ -632,7 +632,7 @@ const Login = () => {
                     <button 
                       type="button"
                       onClick={() => setIsVerifying(false)}
-                      className="w-full text-[10px] uppercase tracking-widest text-on-surface-variant hover:text-primary-fixed text-center opacity-60 hover:opacity-100 transition-opacity"
+                      className="w-full text-xs text-on-surface-variant hover:text-primary-fixed text-center opacity-60 hover:opacity-100 transition-opacity"
                     >
                       Alterar número ou dados
                     </button>
@@ -643,12 +643,12 @@ const Login = () => {
 
             {error && (
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center space-y-2">
-                <p className="text-error text-[10px] font-bold uppercase tracking-widest">{error}</p>
+                <p className="text-error text-xs font-semibold">{error}</p>
                 {error.includes('email') && !isSignUp && (
                   <button
                     type="button"
                     onClick={handleResendConfirmation}
-                    className="text-primary-fixed text-[10px] uppercase tracking-widest hover:underline"
+                    className="text-primary-fixed text-xs hover:underline"
                   >
                     Reenviar email de confirmação
                   </button>
