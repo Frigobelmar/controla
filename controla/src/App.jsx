@@ -5,6 +5,7 @@ import BottomNav from './components/BottomNav';
 import Painel from './pages/Painel';
 import Financeiro from './pages/Financeiro';
 import Agenda from './pages/Agenda';
+import Cartoes from './pages/Cartoes';
 import Ajustes from './pages/Ajustes';
 import Lancamento from './pages/Lancamento';
 import AgenteIA from './components/AgenteIA';
@@ -19,6 +20,7 @@ const App = () => {
   const [isAIModalOpen, setIsAIModalOpen] = useState(false);
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [dataVersion, setDataVersion] = useState(0); // sobe quando o Agente IA altera dados: recarrega a tela atual
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const saved = localStorage.getItem('theme');
     return saved ? saved === 'dark' : true;
@@ -45,6 +47,7 @@ const App = () => {
     switch (activeTab) {
       case 'painel':     return <Painel setTab={setActiveTab} openTransaction={setTransactionModal} openAI={() => setIsAIModalOpen(true)} openTask={() => setIsTaskModalOpen(true)} />;
       case 'financeiro': return <Financeiro setTab={setActiveTab} openTransaction={setTransactionModal} />;
+      case 'cartoes':    return <Cartoes />;
       case 'agenda':     return <Agenda openEvent={() => setIsEventModalOpen(true)} />;
       case 'ajustes':    return <Ajustes />;
       default:           return <Painel setTab={setActiveTab} openTransaction={setTransactionModal} openAI={() => setIsAIModalOpen(true)} openTask={() => setIsTaskModalOpen(true)} />;
@@ -54,7 +57,7 @@ const App = () => {
   return (
     <div className={`font-body text-on-surface antialiased bg-background min-h-screen relative overflow-x-hidden ${isDarkMode ? '' : 'light-mode'}`}>
       <Header isDarkMode={isDarkMode} toggleTheme={toggleTheme} onLogoClick={() => setActiveTab('painel')} />
-      {renderPage()}
+      <React.Fragment key={dataVersion}>{renderPage()}</React.Fragment>
       <BottomNav active={activeTab} onChange={setActiveTab} />
 
       {/* Transaction Overlay Modal */}
@@ -73,7 +76,7 @@ const App = () => {
       {/* AI Agent Floating Drawer */}
       <AnimatePresence>
         {isAIModalOpen && (
-          <AgenteIA onClose={() => setIsAIModalOpen(false)} />
+          <AgenteIA onClose={() => setIsAIModalOpen(false)} onDataChanged={() => setDataVersion((v) => v + 1)} />
         )}
       </AnimatePresence>
 

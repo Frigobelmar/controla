@@ -222,6 +222,10 @@ html {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Esconde a barra de rolagem em carrosséis horizontais (a rolagem por toque continua) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
 @layer base {
   * {
     @apply m-0 p-0 box-border antialiased transition-colors duration-300;

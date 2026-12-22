@@ -4,6 +4,7 @@ import Icon from './Icon';
 const tabs = [
   { id: 'painel',     label: 'Painel',     icon: 'home'           },
   { id: 'financeiro', label: 'Financeiro', icon: 'swap_horiz'     },
+  { id: 'cartoes',    label: 'Cartões',    icon: 'credit_card'    },
   { id: 'agenda',     label: 'Agenda',     icon: 'calendar_today' },
   { id: 'ajustes',    label: 'Ajustes',    icon: 'person'         },
 ];
