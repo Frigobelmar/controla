@@ -4,19 +4,54 @@ import Icon from './Icon';
 import { supabase } from '../lib/supabase';
 
 const SUGESTOES = [
-  'Quanto gastei este mês?',
-  'Quais contas vencem esta semana?',
-  'Lance uma despesa de R$ 50 no mercado, hoje',
-  'Resuma as faturas dos meus cartões',
+  '💸 Quanto gastei este mês?',
+  '⏰ Quais contas vencem esta semana?',
+  '🛒 Lance uma despesa de R$ 50 no mercado, hoje',
+  '💳 Resuma as faturas dos meus cartões',
 ];
 
 const BOAS_VINDAS = {
   id: 'boas-vindas',
   role: 'assistant',
   content:
-    'Olá! Sou o Agente IA do Controla+. Posso consultar e alterar tudo da sua conta: lançamentos, categorias, contas, cartões e faturas, agenda e tarefas. É só pedir em linguagem natural — antes de excluir qualquer coisa eu confirmo com você.',
+    'Olá! 👋 Sou o **Agente IA** do Controla+.\n\nPosso consultar e alterar tudo da sua conta:\n- 💰 Lançamentos e categorias\n- 🏦 Contas, cartões e faturas\n- 📅 Agenda e tarefas\n\nÉ só pedir em linguagem natural. Antes de excluir qualquer coisa, eu confirmo com você ✅',
   timestamp: new Date(),
 };
+
+// Formatação leve (sem dependências): **negrito**, listas "- item" e "1. item".
+const inline = (texto) =>
+  texto.split(/(\*\*[^*]+\*\*)/g).map((parte, i) =>
+    /^\*\*[^*]+\*\*$/.test(parte)
+      ? <strong key={i} className="font-semibold">{parte.slice(2, -2)}</strong>
+      : <React.Fragment key={i}>{parte}</React.Fragment>
+  );
+
+const TextoFormatado = ({ texto }) => (
+  <div className="text-sm leading-relaxed break-words space-y-1">
+    {String(texto ?? '').split('\n').map((linha, i) => {
+      if (!linha.trim()) return <div key={i} className="h-1.5" />;
+      const num = linha.match(/^\s*(\d+)[.)]\s+(.*)$/);
+      if (num) {
+        return (
+          <div key={i} className="flex gap-2">
+            <span className="text-on-surface-variant tabular-nums shrink-0">{num[1]}.</span>
+            <span className="min-w-0">{inline(num[2])}</span>
+          </div>
+        );
+      }
+      const item = linha.match(/^\s*[-*•]\s+(.*)$/);
+      if (item) {
+        return (
+          <div key={i} className="flex gap-2">
+            <span className="text-on-surface-variant shrink-0">•</span>
+            <span className="min-w-0">{inline(item[1])}</span>
+          </div>
+        );
+      }
+      return <p key={i}>{inline(linha)}</p>;
+    })}
+  </div>
+);
 
 const AgenteIA = ({ onClose, onDataChanged }) => {
   const [messages, setMessages] = useState([BOAS_VINDAS]);
@@ -54,14 +89,14 @@ const AgenteIA = ({ onClose, onDataChanged }) => {
       const data = await resp.json().catch(() => ({}));
 
       if (!resp.ok) {
-        const msg = data.mensagem || data.error || 'Não foi possível falar com o agente agora.';
+        const msg = data.mensagem || data.error || '⚠️ Não foi possível falar com o agente agora.';
         setMessages((prev) => [...prev, { id: `a${++idRef.current}`, role: 'assistant', content: msg, erro: true, acoes: data.acoes, timestamp: new Date() }]);
       } else {
         setMessages((prev) => [...prev, { id: `a${++idRef.current}`, role: 'assistant', content: data.reply, acoes: data.acoes, timestamp: new Date() }]);
       }
       if (data.alterou) onDataChanged?.(); // recarrega a tela atrás do chat com os dados novos
     } catch {
-      setMessages((prev) => [...prev, { id: `a${++idRef.current}`, role: 'assistant', content: 'Sem conexão com o servidor. Verifique sua internet e tente de novo.', erro: true, timestamp: new Date() }]);
+      setMessages((prev) => [...prev, { id: `a${++idRef.current}`, role: 'assistant', content: '📡 Sem conexão com o servidor. Verifique sua internet e tente de novo.', erro: true, timestamp: new Date() }]);
     } finally {
       setLoading(false);
     }
@@ -135,7 +170,9 @@ const AgenteIA = ({ onClose, onDataChanged }) => {
                       ? 'bg-error/10 text-error rounded-tl-md border border-error/20'
                       : 'bg-surface-container-high text-on-surface rounded-tl-md border border-outline-variant/10'
                 }`}>
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{msg.content}</p>
+                  {msg.role === 'user'
+                    ? <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">{msg.content}</p>
+                    : <TextoFormatado texto={msg.content} />}
                 </div>
 
                 {/* Ações executadas no banco de dados */}

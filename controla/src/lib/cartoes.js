@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { notificarLancamentosWhatsapp } from './whatsapp';
 import { getCategories, createCategory, deleteTransaction } from './database';
 import { addMonths, faturaDaCompra, hojeISO } from './faturaRegras';
 
@@ -74,8 +75,9 @@ export async function createCompra(userId, cartao, { descricao, valor, data, cat
     parcela: i + 1,
     total_parcelas: total,
   }));
-  const { error } = await supabase.from('cartao_compras').insert(linhas);
+  const { data: criadas, error } = await supabase.from('cartao_compras').insert(linhas).select('id');
   if (error) throw error;
+  notificarLancamentosWhatsapp((criadas ?? []).map((c) => c.id), 'cartao_compras'); // avisa no WhatsApp e pergunta a categoria
   return linhas.length;
 }
 

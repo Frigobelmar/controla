@@ -7,7 +7,7 @@ import ImportarPlanilha from '../components/ImportarPlanilha';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getUserPreferences, updateUserPreferences, getContaSaldos,
-  getWhatsappConnection, connectWhatsapp, disconnectWhatsapp,
+  getWhatsappConnection, connectWhatsapp, disconnectWhatsapp, setWhatsappNotificar,
 } from '../lib/database';
 
 const Toggle = ({ enabled, onChange }) => (
@@ -169,6 +169,17 @@ const Ajustes = () => {
       setConnectError(e.message || 'Erro ao conectar. Tente novamente.');
     } finally {
       setConnectLoading(false);
+    }
+  };
+
+  const handleToggleAvisos = async () => {
+    const novo = whatsappConn?.notificar === false; // estava desligado → liga
+    setWhatsappConn((c) => ({ ...c, notificar: novo }));
+    try {
+      await setWhatsappNotificar(user.id, novo);
+    } catch (e) {
+      console.error('Erro ao alterar avisos do WhatsApp:', e);
+      setWhatsappConn((c) => ({ ...c, notificar: !novo }));
     }
   };
 
@@ -356,6 +367,13 @@ const Ajustes = () => {
                       <p className="text-on-surface-variant text-[10px]">Registra lançamentos pelo chat</p>
                     </div>
                   </div>
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-on-surface text-xs font-semibold">Avisar cada novo lançamento</p>
+                      <p className="text-on-surface-variant text-[10px]">Você recebe uma mensagem e pode responder com a categoria</p>
+                    </div>
+                    <Toggle enabled={whatsappConn.notificar !== false} onChange={handleToggleAvisos} />
+                  </div>
                   <div className="flex gap-2">
                     <button
                       onClick={handleDisconnect}
@@ -375,7 +393,7 @@ const Ajustes = () => {
               ) : (
                 <>
                   <p className="text-on-surface-variant text-xs leading-relaxed mb-4">
-                    Conecte seu WhatsApp para registrar lançamentos enviando mensagens como{' '}
+                    Conecte seu WhatsApp para conversar com o agente, tirar dúvidas sobre suas contas e registrar lançamentos com mensagens como{' '}
                     <span className="text-on-surface font-semibold">"paguei R$50 no mercado"</span>{' '}
                     diretamente pelo chat.
                   </p>

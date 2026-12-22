@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { notificarLancamentosWhatsapp, notificarImportacaoWhatsapp } from './whatsapp';
 
 /**
  * Upload de Anexos
@@ -259,6 +260,7 @@ export async function saveTransaction(userId, transaction) {
     .select();
 
   if (error) throw error;
+  notificarLancamentosWhatsapp(data.map((t) => t.id)); // avisa no WhatsApp e pergunta a categoria (silencioso se não houver)
   return data[0];
 }
 
@@ -674,6 +676,12 @@ export async function bulkImportTransactions(userId, rows) {
       .insert(insertions.slice(i, i + BATCH));
     if (error) throw error;
   }
+  notificarImportacaoWhatsapp({
+    total: insertions.length,
+    despesas: insertions.filter((i) => i.tipo === 'PAGAR').length,
+    receitas: insertions.filter((i) => i.tipo === 'RECEBER').length,
+    semCategoria: insertions.filter((i) => !i.categoria_id).length,
+  });
 }
 
 // ─── WhatsApp ─────────────────────────────────────────────────────────────
@@ -681,7 +689,7 @@ export async function bulkImportTransactions(userId, rows) {
 export async function getWhatsappConnection(userId) {
   const { data, error } = await supabase
     .from('whatsapp_usuarios')
-    .select('id, phone, nome, ativo, created_at')
+    .select('*')
     .eq('user_id', userId)
     .maybeSingle();
   if (error) throw error;
@@ -700,6 +708,12 @@ export async function connectWhatsapp(userId, phone, nome) {
     .single();
   if (error) throw error;
   return data;
+}
+
+/** Liga/desliga o aviso de cada novo lançamento no WhatsApp (coluna criada por whatsapp_agente.sql). */
+export async function setWhatsappNotificar(userId, notificar) {
+  const { error } = await supabase.from('whatsapp_usuarios').update({ notificar }).eq('user_id', userId);
+  if (error) throw error;
 }
 
 export async function disconnectWhatsapp(userId) {

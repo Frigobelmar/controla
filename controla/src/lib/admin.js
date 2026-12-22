@@ -81,6 +81,42 @@ export async function testarIA() {
   return json; // { ok, provider, modelo, fonte: 'painel'|'ambiente', painel: 'ok'|'sem_service_key'|'erro_rpc', erro? }
 }
 
+/* ───────────────────────── Agente do WhatsApp (UazAPI) ───────────────────────── */
+/** Configuração atual, SEM o token inteiro: só se existe e os 4 últimos caracteres. */
+export async function getWhatsappAdminConfig() {
+  const { data, error } = await supabase.rpc('admin_whatsapp_config');
+  if (error) throw error;
+  return (Array.isArray(data) ? data[0] : data) ?? null;
+}
+
+/** token vazio = mantém o atual; removerToken apaga; gerarSegredo troca o segredo do webhook de entrada. */
+export async function salvarWhatsappAdminConfig({ urlEnvio, token, ativo, notificar, gerarSegredo, removerToken }) {
+  const { error } = await supabase.rpc('admin_whatsapp_salvar', {
+    p_url: urlEnvio || '',
+    p_token: token || null,
+    p_ativo: ativo,
+    p_notificar: notificar,
+    p_gerar_segredo: !!gerarSegredo,
+    p_remover_token: !!removerToken,
+  });
+  if (error) throw error;
+}
+
+/** Envia uma mensagem de teste (pelo servidor) usando a configuração já salva. */
+export async function testarWhatsapp(numero) {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (!token) throw new Error('Sessão expirada. Entre novamente.');
+  const resp = await fetch('/api/whatsapp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ acao: 'teste', numero }),
+  });
+  const json = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(json.error || 'Não foi possível testar agora.');
+  return json; // { ok, status, detalhe, numero_final }
+}
+
 /* ───────────────────────── classificação ───────────────────────── */
 const DIA = 24 * 60 * 60 * 1000;
 

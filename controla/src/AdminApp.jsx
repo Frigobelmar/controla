@@ -13,6 +13,7 @@ const AdminApp = () => {
   const [isDarkMode, setIsDarkMode] = useState(() => (localStorage.getItem('theme') ?? 'dark') === 'dark');
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
+  const [mostrarSenha, setMostrarSenha] = useState(false);
   const [erro, setErro] = useState('');
   const [entrando, setEntrando] = useState(false);
   const [papel, setPapel] = useState({ de: null, valor: null }); // resultado da checagem, por usuário
@@ -62,7 +63,14 @@ const AdminApp = () => {
           </label>
           <label className="block">
             <span className="block text-xs font-medium text-on-surface-variant mb-1.5 ml-1">Senha</span>
-            <input type="password" autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} className={campo} />
+            <div className="relative">
+              <input type={mostrarSenha ? 'text' : 'password'} autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} className={`${campo} pr-12`} />
+              <button type="button" onClick={() => setMostrarSenha((v) => !v)}
+                aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'} aria-pressed={mostrarSenha}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface active:scale-90 transition">
+                <Icon name={mostrarSenha ? 'visibility_off' : 'visibility'} style={{ fontSize: 22 }} />
+              </button>
+            </div>
           </label>
           {erro && <p role="alert" className="text-sm text-error px-1">{erro}</p>}
           <button type="submit" disabled={entrando} className="w-full h-12 rounded-2xl bg-primary-fixed text-on-primary font-bold active:scale-[0.98] transition disabled:opacity-60">

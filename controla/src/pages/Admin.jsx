@@ -3,6 +3,7 @@ import { AnimatePresence } from 'framer-motion';
 import Icon from '../components/Icon';
 import Sheet from '../components/Sheet';
 import AdminIA from './AdminIA';
+import AdminWhatsApp from './AdminWhatsApp';
 import { useAuth } from '../contexts/AuthContext';
 import {
   getUsuariosAdmin, definirStatusUsuario, excluirUsuario, funcaoAusente, acessoNegado,
@@ -81,7 +82,7 @@ const Caixa = ({ marcado, onChange, label }) => (
 
 const Admin = () => {
   const { user } = useAuth();
-  const [aba, setAba] = useState('usuarios');   // 'usuarios' | 'ia'
+  const [aba, setAba] = useState('usuarios');   // 'usuarios' | 'ia' | 'whatsapp'
   const [ordem, setOrdem] = useState('atividade');
   const [selecao, setSelecao] = useState(() => new Set());
   const [paraExcluir, setParaExcluir] = useState(null);   // lista de usuários na confirmação
@@ -185,7 +186,7 @@ const Admin = () => {
       </div>
 
       <div className="flex gap-2 mb-5" role="tablist" aria-label="Seções da administração">
-        {[['usuarios', 'group', 'Usuários'], ['ia', 'smart_toy', 'Agente IA']].map(([id, icon, label]) => (
+        {[['usuarios', 'group', 'Usuários'], ['ia', 'smart_toy', 'Agente IA'], ['whatsapp', 'chat', 'WhatsApp']].map(([id, icon, label]) => (
           <button key={id} role="tab" aria-selected={aba === id} onClick={() => setAba(id)}
             className={`h-10 px-4 rounded-full text-sm font-semibold flex items-center gap-2 border transition-colors ${
               aba === id ? 'bg-primary-fixed text-on-primary border-primary-fixed' : 'border-outline-variant/40 text-on-surface-variant'
@@ -197,6 +198,8 @@ const Admin = () => {
 
       {aba === 'ia' ? (
         <AdminIA />
+      ) : aba === 'whatsapp' ? (
+        <AdminWhatsApp />
       ) : loading ? (
         <div className="py-24 flex justify-center">
           <div className="w-8 h-8 border-2 border-primary-fixed/30 border-t-primary-fixed rounded-full animate-spin" />
