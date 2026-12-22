@@ -91,15 +91,20 @@ export async function getWhatsappAdminConfig() {
 
 /** token vazio = mantém o atual; removerToken apaga; gerarSegredo troca o segredo do webhook de entrada. */
 export async function salvarWhatsappAdminConfig({ urlEnvio, inboxId, token, ativo, notificar, gerarSegredo, removerToken }) {
-  const { error } = await supabase.rpc('admin_whatsapp_salvar', {
+  const args = {
     p_url: urlEnvio || '',
     p_token: token || null,
     p_ativo: ativo,
     p_notificar: notificar,
     p_gerar_segredo: !!gerarSegredo,
     p_remover_token: !!removerToken,
-    p_inbox_id: inboxId || '',
-  });
+  };
+  let { error } = await supabase.rpc('admin_whatsapp_salvar', { ...args, p_inbox_id: inboxId || '' });
+  if (error && funcaoAusente(error)) {
+    // banco ainda na versão antiga do whatsapp_agente.sql (sem inbox_id): sem inbox, salva como antes
+    if (inboxId) throw new Error('Rode de novo o arquivo whatsapp_agente.sql no SQL Editor do Supabase para salvar o ID da caixa de entrada.');
+    ({ error } = await supabase.rpc('admin_whatsapp_salvar', args));
+  }
   if (error) throw error;
 }
 

@@ -219,9 +219,10 @@ const AdminWhatsApp = () => {
           <button type="button" disabled={salvando}
             onClick={() => { if (confirm('Remover o token? O agente deixa de enviar mensagens pelo WhatsApp.')) salvar({ removerToken: true }); }}
             className="mt-3 text-xs font-semibold text-error flex items-center gap-1.5 disabled:opacity-60">
-            <Icon name="delete" style={{ fontSize: 16 }} /> Remover token
+            <Icon name="delete" style={{ fontSize: 16 }} /> {salvando ? 'Removendo…' : 'Remover token'}
           </button>
         )}
+        {msg && <p role="status" className={`text-xs mt-2 ${msg.tipo === 'ok' ? 'text-success' : 'text-error'}`}>{msg.texto}</p>}
       </section>
 
       <section className="app-card p-5" aria-label="Conexão do WhatsApp por QR Code">
