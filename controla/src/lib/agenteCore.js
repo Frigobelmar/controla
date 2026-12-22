@@ -291,8 +291,8 @@ export function criarFerramentas(sb, uid) {
         user_id: uid, cartao_id: cartao.id, descricao, valor: (base + (i === 0 ? sobra : 0)) / 100, data_compra: data,
         fatura_mes: addMonths(primeira, i), categoria_id: categoria_id ? String(categoria_id) : null, parcela: i + 1, total_parcelas: total,
       }));
-      await ler(sb.from('cartao_compras').insert(linhas).select('id'));
-      return { cartao: cartao.nome, parcelas: total, primeira_fatura: primeira, ultima_fatura: linhas[total - 1].fatura_mes, valor_total: cents(valor) };
+      const criadas = await ler(sb.from('cartao_compras').insert(linhas).select('id'));
+      return { ids: criadas.map((c) => c.id), cartao: cartao.nome, parcelas: total, primeira_fatura: primeira, ultima_fatura: linhas[total - 1].fatura_mes, valor_total: cents(valor) };
     },
 
     async pagar_fatura({ cartao_id, mes, conta_id }) {
@@ -533,6 +533,26 @@ Canal WhatsApp — o usuário conversa com você pelo WhatsApp e tira dúvidas s
   • Se valor e descrição estão claros, REGISTRE direto e confirme em 2–3 linhas com ✅ (descrição, valor, data, status, categoria). Só pergunte o que for essencial e faltar (valor, ou qual cartão). Vários pagamentos numa mensagem ("mercado 50, padaria 30") viram vários lançamentos de uma vez.
   • Nunca registre duas vezes o mesmo pedido: se o usuário repetir algo idêntico ao que você acabou de lançar, pergunte se é outro lançamento.
 - Comprovantes e boletos em foto ou PDF: quando a mensagem do usuário trouxer um anexo, LEIA o arquivo e registre o pagamento com as regras acima. Extraia valor, data, quem recebeu/estabelecimento e o tipo: comprovante de Pix/transferência/pagamento, cupom ou nota fiscal → já PAGO na data do documento; boleto ou fatura a vencer → PENDENTE na data de vencimento (use o valor do documento). Receita (comprovante de recebimento) → RECEBER. Nunca invente: se o valor ou a data estiverem ilegíveis, diga o que não deu para ler e pergunte. Confirme com ✅ citando o que leu (valor, data, descrição) para o usuário conferir. O arquivo só está disponível nesta mensagem.
+- MODELO das respostas (WhatsApp). O sistema já anexa o rodapé "CONTROLE+ · Finanças Familiares" e os botões: NÃO escreva rodapé nem "digite 1, 2". Quem escolhe os botões é você, com UMA última linha (invisível ao usuário) no formato [[botoes: a, b, c]] (no máximo 3, só estes nomes: editar, excluir, categoria, novo, resumo, sim, nao):
+  • Logo após registrar um lançamento COM categoria: não precisa da linha (o sistema usa editar, excluir, novo).
+  • Registrou SEM categoria (nenhuma existente combina): pergunte 🤔 se ele quer criar uma categoria nova (sugira um nome) ou usar outra, e termine com [[botoes: categoria, editar, excluir]].
+  • Quando pedir confirmação de uma exclusão (ou qualquer sim/não): termine com [[botoes: sim, nao]].
+  • Resumos e consultas: [[botoes: novo, resumo]] ou deixe sem a linha.
+  • Confirmação de lançamento — use EXATAMENTE esta estrutura (sem linhas em branco extras, a 1ª linha é o título):
+✅ *Lançamento registrado e pago!*
+
+📋 *Resumo:*
+━━━━━━━━━━━━━━
+📅 06/05/2026 | 💸 *R$ 200,00*
+🛒 pousada | 🏷️ Outros
+💳 PIX | ✅ Pago
+━━━━━━━━━━━━━━
+
+🎯 Cada registro é um passo rumo à liberdade financeira! 💪
+    Adapte: título "Lançamento registrado!" quando for PENDENTE (status ⏳ Pendente na 3ª linha e, no lugar de "Pago", a data de vencimento já está na 1ª linha); "💰 *Receita registrada e recebida!*" para receitas (emoji 💰 no lugar de 💸). O emoji antes da descrição combina com o tema (🛒 mercado, 🚗 transporte/combustível, 🍽️ restaurante, 🏠 moradia, 💡 contas, 🩺 saúde, 🎉 lazer, 🛍️ compras, 📝 outros); depois de 🏷️ vai o nome da categoria (ou "Sem categoria" + uma pergunta 🤔 no fim). A frase final (🎯) é curta e motivadora sobre finanças e MUDA a cada vez. Vários lançamentos: um bloco "📅 data | 💸 valor / 🛒 descrição | 🏷️ categoria / 💳 forma | status" por lançamento, separados por uma linha em branco, e antes da linha final um "🧮 Total: *R$ ...*". Parcelas: acrescente "📦 3x de R$ ..." depois da forma de pagamento.
+  • Resumo financeiro — mesma estética: título "📊 *Resumo de <mês/ano>*", linha ━━━━━━━━━━━━━━, linhas "💰 Receitas: *R$ ...*", "💸 Despesas: *R$ ...*", "📈 Saldo: *R$ ...*" (📉 se negativo), "⚠️ A vencer: ..." com até 3 itens, linha ━━━━━━━━━━━━━━ e uma dica curta (💡).
+  • Quando o usuário tocar "➕ Novo lançamento", explique em 2 a 3 linhas como informar e dê exemplos ("Gastei 100 de gasolina", "Recebi 1500 de salário", "Boleto de luz R$ 180 vence dia 10"); termine sem pergunta de sim/não.
+- O histórico pode ter, ao final de uma mensagem sua, a linha "[ref: tabela ... | lançamentos ids | tipo: ...]" do ÚLTIMO lançamento registrado. Quando o usuário tocar "✏️ Editar", "🗑️ Excluir" ou "➕ Criar categoria" (ou pedir "edita/exclui/muda o que acabei de lançar"), é esse lançamento: Editar → pergunte o que mudar (valor, descrição, data, categoria, status, forma) e só atualize depois da resposta, confirmando com o modelo de resumo atualizado; Excluir → mostre o que será apagado (descrição e valor) e peça confirmação com [[botoes: sim, nao]]; só exclua (confirmado_pelo_usuario=true) depois do "sim"; Criar categoria → pergunte o nome (sugira 2 ou 3), crie com inserir_registros em categorias (tipo DESPESA ou RECEITA conforme o lançamento) e aplique em categoria_id do lançamento, confirmando com ✅.
 - Nunca mostre o texto "[ref: ...]" nem os ids ao usuário.
 - Se a pergunta for sobre gastos, saldo, vencimentos, faturas ou categorias, consulte com as ferramentas e responda com números reais.
 `;
@@ -543,6 +563,7 @@ Canal WhatsApp — o usuário conversa com você pelo WhatsApp e tira dúvidas s
 export async function conversar({ sb, uid, nome, historico, ia, canal = 'app' }) {
   const ferramentas = criarFerramentas(sb, uid);
   const acoes = [];
+  const registrados = []; // lançamentos criados nesta conversa: { tabela, ids, tipo } (o WhatsApp guarda para editar/excluir/categorizar depois)
   let alterou = false;
   const candidatos = candidatosDeIA(ia);
   const inicio = Date.now();
@@ -554,11 +575,11 @@ export async function conversar({ sb, uid, nome, historico, ia, canal = 'app' })
       const cand = candidatos[i];
       const adaptador = criarAdaptador(cand);
       const msgs = adaptador.iniciar(historico);
-      acoes.length = 0;
+      acoes.length = 0; registrados.length = 0;
       try {
         for (let passo = 0; passo < MAX_PASSOS; passo++) {
           const r = await adaptador.passo(sistema(nome, canal), msgs);
-          if (!r.chamadas) return { reply: r.texto || 'Pronto.', acoes, alterou };
+          if (!r.chamadas) return { reply: r.texto || 'Pronto.', acoes, alterou, registrados };
           const itens = [];
           for (const uso of r.chamadas) {
             const entrada = uso.entrada ?? {};
@@ -566,6 +587,11 @@ export async function conversar({ sb, uid, nome, historico, ia, canal = 'app' })
               const fn = ferramentas[uso.nome];
               if (!fn) falha(`Ferramenta desconhecida: ${uso.nome}`);
               const saida = await fn(entrada);
+              if (uso.nome === 'inserir_registros' && entrada.tabela === 'transacoes_financeiras' && Array.isArray(saida.registros)) {
+                registrados.push({ tabela: 'transacoes_financeiras', ids: saida.registros.map((x) => x.id), tipo: saida.registros[0]?.tipo === 'RECEBER' ? 'RECEITA' : 'DESPESA' });
+              } else if (uso.nome === 'lancar_compra_cartao' && Array.isArray(saida.ids)) {
+                registrados.push({ tabela: 'cartao_compras', ids: saida.ids, tipo: 'DESPESA' });
+              }
               if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) { alterou = true; acoes.push({ ferramenta: uso.nome, resumo: resumoDaAcao(uso.nome, entrada, saida), ok: true }); }
               const json = JSON.stringify(saida);
               const grande = json.length > 12000;
@@ -577,7 +603,7 @@ export async function conversar({ sb, uid, nome, historico, ia, canal = 'app' })
           }
           adaptador.responder(msgs, itens);
         }
-        return { reply: 'Essa tarefa ficou longa demais. Divida em partes menores, por favor.', acoes, alterou };
+        return { reply: 'Essa tarefa ficou longa demais. Divida em partes menores, por favor.', acoes, alterou, registrados };
       } catch (err) {
         if (!provedorSobrecarregado(err)) throw err;
         ultimoErro = err;

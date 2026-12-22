@@ -57,16 +57,65 @@ export const corpoWebhook = (cfg, url) => (cfg?.inbox_id
   ? { name: 'Controla+', url, enabled: true, events: ['message.received'], exclude: ['sent_by_api'] }
   : { enabled: true, url, events: ['messages'], excludeMessages: ['wasSentByApi'] });
 
-/** Envia um texto. Devolve { ok, status, detalhe } — nunca lança. */
-export async function enviarTexto(cfg, numero, texto) {
+/**
+ * Botões de resposta rápida enviados junto da resposta do agente (formato novo). Ao tocar, o texto volta como mensagem
+ * do usuário (o id vira um pedido claro em ATALHOS_BOTOES, api/whatsapp.js). O WhatsApp aceita no máximo 3 por mensagem
+ * e títulos de até 20 caracteres.
+ */
+export const BOTOES = {
+  novo: { id: 'novo_lancamento', title: '➕ Novo lançamento' },
+  resumo: { id: 'ver_resumo', title: '📊 Ver resumo' },
+  editar: { id: 'editar_lancamento', title: '✏️ Editar' },
+  excluir: { id: 'excluir_lancamento', title: '🗑️ Excluir' },
+  categoria: { id: 'criar_categoria', title: '➕ Criar categoria' },
+  sim: { id: 'confirmar_sim', title: '✅ Sim' },
+  nao: { id: 'confirmar_nao', title: '❌ Não' },
+};
+
+/**
+ * O agente escolhe os botões numa linha final `[[botoes: editar, excluir, categoria]]` (invisível ao usuário).
+ * Devolve { texto: resposta sem a linha, botoes: [...] | undefined }. Sem a linha: após um lançamento, editar/excluir/novo;
+ * resposta que termina em pergunta ou erro: sem botões; demais: novo lançamento / ver resumo.
+ */
+export function escolherBotoes(resposta, { falhou = false, registrou = false } = {}) {
+  const re = /\n?\s*\[\[\s*botoes\s*:([^\]]*)\]\]\s*$/i;
+  const m = String(resposta ?? '').match(re);
+  const texto = String(resposta ?? '').replace(re, '').trimEnd();
+  if (falhou) return { texto, botoes: undefined };
+  if (m) {
+    const lista = [...new Set(m[1].split(/[\s,;]+/).map((k) => k.trim().toLowerCase()).filter((k) => BOTOES[k]))].slice(0, 3);
+    return { texto, botoes: lista.length ? lista.map((k) => BOTOES[k]) : undefined };
+  }
+  if (registrou) return { texto, botoes: [BOTOES.editar, BOTOES.excluir, BOTOES.novo] };
+  if (/[?？]\s*$/.test(texto)) return { texto, botoes: undefined };
+  return { texto, botoes: [BOTOES.novo, BOTOES.resumo] };
+}
+export const RODAPE_BOTOES = 'CONTROLE+ · Finanças Familiares 💰';
+const LIMITE_TEXTO_BOTOES = 1000; // o WhatsApp corta o corpo de mensagens com botões em ~1024 caracteres
+
+/**
+ * Envia um texto. Com `botoes` (só no formato novo) envia como mensagem interativa; se o servidor recusar
+ * (ou o texto for longo demais), cai para texto simples, para a resposta nunca se perder.
+ * Devolve { ok, status, detalhe } — nunca lança.
+ */
+export async function enviarTexto(cfg, numero, texto, { botoes, rodape } = {}) {
   const url = urlDeEnvio(cfg?.url_envio, cfg?.inbox_id);
   if (!url || !cfg?.token) return { ok: false, status: 0, detalhe: 'Webhook de envio ou token não configurados.' };
   const dest = soDigitos(numero), msg = String(texto).slice(0, 3800);
+  if (cfg.inbox_id && botoes?.length && msg.length <= LIMITE_TEXTO_BOTOES) {
+    const r = await postarMensagem(cfg, url, { to: dest, type: 'buttons', text: msg, ...(rodape ? { footer: rodape } : {}), choices: botoes });
+    if (r.ok) return r;
+    console.error('[whatsapp] botões recusados, reenviando como texto:', r.status, r.detalhe?.slice(0, 120));
+  }
+  return postarMensagem(cfg, url, cfg.inbox_id ? { to: dest, type: 'text', text: msg } : { number: dest, text: msg });
+}
+
+async function postarMensagem(cfg, url, corpo) {
   try {
     const r = await fetch(url, {
       method: 'POST',
       headers: cabecalhos(cfg),
-      body: JSON.stringify(cfg.inbox_id ? { to: dest, type: 'text', text: msg } : { number: dest, text: msg }),
+      body: JSON.stringify(corpo),
       signal: AbortSignal.timeout(15000),
     });
     const bruto = await r.text().catch(() => '');
@@ -97,7 +146,7 @@ export function extrairMensagem(body) {
   if (m.wasSentByApi === true) return { ignorar: 'enviada pela API' };
   if (m.isGroup === true || body?.data?.chat?.type === 'group' || /@g\.us$/.test(chatid)) return { ignorar: 'grupo' };
 
-  const candidatos = [m.sender_pn, m.senderPn, m.author?.phone, chatid, m.sender, m.from, body?.chat?.phone]
+  const candidatos = [m.sender_pn, m.senderPn, m.author?.phone, m.author?.id, chatid, m.sender, m.from, body?.chat?.phone, body?.data?.chat?.phone, body?.data?.lead?.phone]
     .filter((v) => typeof v === 'string' && v && !/@lid$/.test(v));
   const telefones = [...new Set(candidatos.map((v) => soDigitos(String(v).split('@')[0])).filter((d) => d.length >= 10 && d.length <= 15))];
 
@@ -118,7 +167,9 @@ export function extrairMensagem(body) {
   const msgId = primeiraString(m.messageid, m.messageId, m.id, m.key?.id)
     || `${chatid}:${m.messageTimestamp ?? m.timestamp ?? ''}:${texto.slice(0, 40)}`;
 
-  return { telefones, texto, msgId: String(msgId).slice(0, 200), tipo, semTexto: !texto, midia, idsMidia };
+  // toque em botão/lista (formato novo): type "interactive_reply" com option_id = id do botão
+  const opcaoId = typeof m.option_id === 'string' ? m.option_id : '';
+  return { telefones, texto, msgId: String(msgId).slice(0, 200), tipo, semTexto: !texto, midia, idsMidia, opcaoId };
 }
 
 /* ───────────────────────── avisos de lançamento ───────────────────────── */

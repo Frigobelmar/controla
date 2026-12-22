@@ -17,13 +17,22 @@ import { resolverIA, conversar, mensagemDeErro, MAX_MENSAGENS, MAX_CHARS_MENSAGE
 import {
   soDigitos, segredoConfere, variantesTelefone, enviarTexto, urlDeEnvio,
   extrairMensagem, montarAvisoLancamentos, montarAvisoImportacao, prepararHistorico, baixarMidia,
-  chamarUazapi, lerInstancia, rotasUazapi, corpoWebhook,
+  chamarUazapi, lerInstancia, rotasUazapi, corpoWebhook, escolherBotoes, RODAPE_BOTOES,
 } from '../src/lib/whatsappCore.js';
 
 export const config = { maxDuration: 60 };
 
 const OPCOES = { auth: { persistSession: false, autoRefreshToken: false } };
 const JANELA_HISTORICO_MS = 48 * 60 * 60 * 1000;
+const ATALHOS_BOTOES = {
+  novo_lancamento: 'Quero fazer um novo lançamento. Explique em poucas linhas como informar (valor, descrição, se já pagou ou vai vencer) com 2 ou 3 exemplos curtos, e espere eu dizer. Não registre nada agora.',
+  editar_lancamento: 'Quero editar o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Pergunte o que devo alterar (valor, descrição, data, categoria, status ou forma de pagamento) e só altere depois da minha resposta.',
+  excluir_lancamento: 'Quero excluir o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Mostre o que será apagado e peça minha confirmação antes de excluir.',
+  criar_categoria: 'Quero criar uma categoria nova para o lançamento que acabei de registrar (o [ref] da sua última mensagem indica qual). Pergunte o nome da categoria (sugira 2 ou 3) e, quando eu responder, crie e aplique no lançamento.',
+  confirmar_sim: 'Sim, pode confirmar.',
+  confirmar_nao: 'Não, cancele. Não faça a alteração.',
+  ver_resumo: 'Me mostre o resumo financeiro do mês atual: receitas, despesas, saldo e o que vence nos próximos dias.',
+};
 
 export default async function handler(req, res) {
   if (req.method === 'GET') return res.status(200).json({ ok: true, servico: 'controla-whatsapp' }); // só para conferir a URL
@@ -63,18 +72,21 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
   const m0 = body?.message ?? body?.data ?? body ?? {};
   // só estrutura (sem conteúdo nem número) nos logs, para ajustar o mapeamento de campos se preciso
   console.log('[whatsapp] entrada', JSON.stringify({ evento: body?.EventType ?? body?.event ?? null, campos: Object.keys(m0).slice(0, 40), ignorar: msg.ignorar ?? null, telefones: msg.telefones?.length ?? 0 }));
-  if (msg.ignorar) return res.status(200).json({ ignorado: msg.ignorar });
+  if (msg.ignorar) { console.log('[whatsapp] ignorado:', msg.ignorar); return res.status(200).json({ ignorado: msg.ignorar }); }
 
   // quem é? (número cadastrado e ativo; desconhecidos são ignorados em silêncio)
   const variantes = (msg.telefones ?? []).flatMap(variantesTelefone);
-  if (!variantes.length) return res.status(200).json({ ignorado: 'sem número' });
+  if (!variantes.length) { console.log('[whatsapp] ignorado: sem número (o remetente veio sem telefone, só com LID?)'); return res.status(200).json({ ignorado: 'sem número' }); }
   const { data: vinculos } = await adm.from('whatsapp_usuarios').select('user_id, phone, nome, ativo').in('phone', variantes).limit(1);
   const vinculo = vinculos?.[0];
-  if (!vinculo || vinculo.ativo === false) return res.status(200).json({ ignorado: 'número não cadastrado' });
+  if (!vinculo || vinculo.ativo === false) {
+    console.log('[whatsapp] ignorado: número não cadastrado ou inativo em whatsapp_usuarios (final', (msg.telefones ?? []).map((t) => t.slice(-4)).join(','), ')');
+    return res.status(200).json({ ignorado: 'número não cadastrado' });
+  }
   const uid = vinculo.user_id;
   // responde ao número exato que escreveu (o WhatsApp às vezes usa a forma sem o 9º dígito); cai no cadastrado se não achar
   const destino = (msg.telefones ?? []).find((t) => variantesTelefone(t).includes(vinculo.phone)) ?? vinculo.phone;
-  const responder = (texto) => enviarTexto(cfg, destino, texto);
+  const responder = (texto, opcoes) => enviarTexto(cfg, destino, texto, opcoes);
 
   const midia = msg.midia;
   if ((midia && !midia.suportada) || (!midia && msg.semTexto)) {
@@ -83,7 +95,8 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
   }
 
   // descarta mensagem repetida ANTES de rodar o agente (a UazAPI pode reentregar o webhook)
-  const texto = msg.texto.slice(0, MAX_CHARS_MENSAGEM);
+  // toque nos botões enviados junto das respostas: vira um pedido claro para o agente
+  const texto = (ATALHOS_BOTOES[msg.opcaoId] ?? msg.texto).slice(0, MAX_CHARS_MENSAGEM);
   const textoMemoria = midia ? `📎 [arquivo enviado: ${midia.rotulo}] ${texto}`.trim() : texto; // o arquivo em si não fica guardado
   const agora = new Date().toISOString();
   const { error: dupErro } = await adm.from('whatsapp_mensagens').insert([{ user_id: uid, role: 'user', content: textoMemoria, msg_id: msg.msgId, created_at: agora }]);
@@ -120,16 +133,21 @@ async function webhookDeEntrada({ req, res, url, adm, cfg }) {
   if (anexo) historico[historico.length - 1].anexo = anexo;
 
   const nome = String(vinculo.nome || '').split(' ')[0];
-  let resposta;
+  let resposta, falhou = false, registrados = [];
   try {
-    ({ reply: resposta } = await conversar({ sb: adm, uid, nome, historico, ia, canal: 'whatsapp' }));
+    ({ reply: resposta, registrados = [] } = await conversar({ sb: adm, uid, nome, historico, ia, canal: 'whatsapp' }));
   } catch (err) {
     console.error('[whatsapp] agente:', err.message);
     resposta = `⚠️ ${mensagemDeErro(err)}`;
+    falhou = true;
   }
 
-  await adm.from('whatsapp_mensagens').insert([{ user_id: uid, role: 'assistant', content: resposta }]);
-  const envio = await responder(resposta);
+  // botões escolhidos pelo agente (linha [[botoes: ...]] sai do texto); sem escolha, o padrão do contexto
+  const { texto: textoFinal, botoes } = escolherBotoes(resposta, { falhou, registrou: registrados.length > 0 });
+  // a memória guarda quais lançamentos acabaram de ser criados, para "Editar/Excluir/Criar categoria" saberem a quem se referem
+  const ref = registrados.length ? `\n[ref: tabela ${registrados[0].tabela} | lançamentos ${registrados.flatMap((r) => r.ids).join(',')} | tipo: ${registrados[0].tipo}]` : '';
+  await adm.from('whatsapp_mensagens').insert([{ user_id: uid, role: 'assistant', content: textoFinal + ref }]);
+  const envio = await responder(textoFinal, botoes ? { botoes, rodape: RODAPE_BOTOES } : undefined);
   return res.status(200).json({ ok: true, enviado: envio.ok });
 }
 
