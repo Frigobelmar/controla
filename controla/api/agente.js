@@ -7,8 +7,10 @@
 //  - excluir exige confirmação explícita do usuário na conversa (flag confirmado_pelo_usuario);
 //  - limites por chamada (linhas lidas/alteradas/excluídas, tamanho das mensagens, nº de passos).
 //
-// Variáveis de ambiente: ANTHROPIC_API_KEY (obrigatória), AGENTE_MODEL (opcional),
-// VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY (já existem).
+// Qual IA usa (Claude/Anthropic ou Gemini) e a chave vêm da tela de administração (tabela config_ia,
+// lida aqui com a SUPABASE_SERVICE_ROLE_KEY, só no servidor). Sem isso, cai nas variáveis de ambiente:
+// ANTHROPIC_API_KEY / GEMINI_API_KEY (+ AGENTE_PROVIDER, AGENTE_MODEL opcionais).
+// Também precisa de VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY (já existem).
 import { createClient } from '@supabase/supabase-js';
 import { faturaDaCompra, addMonths } from '../src/lib/faturaRegras.js';
 
@@ -17,7 +19,7 @@ const hojeISO = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Americ
 
 export const config = { maxDuration: 60 };
 
-const MODEL = () => process.env.AGENTE_MODEL || 'claude-sonnet-5-5';
+const MODELO_PADRAO = { anthropic: 'claude-sonnet-5-5', gemini: 'gemini-2.5-flash' };
 const MAX_PASSOS = 10;
 const MAX_MENSAGENS = 20;
 const MAX_CHARS_MENSAGEM = 4000;
@@ -160,8 +162,8 @@ function aplicarFiltros(q, filtros) {
       case 'lt': q = q.lt(f.coluna, f.valor); break;
       case 'lte': q = q.lte(f.coluna, f.valor); break;
       case 'ilike': q = q.ilike(f.coluna, String(f.valor)); break;
-      case 'in': q = q.in(f.coluna, Array.isArray(f.valor) ? f.valor : [f.valor]); break;
-      case 'is_null': q = f.valor === false ? q.not(f.coluna, 'is', null) : q.is(f.coluna, null); break;
+      case 'in': q = q.in(f.coluna, Array.isArray(f.valor) ? f.valor : String(f.valor).split(',').map((x) => x.trim()).filter(Boolean)); break;
+      case 'is_null': q = (f.valor === false || f.valor === 'false') ? q.not(f.coluna, 'is', null) : q.is(f.coluna, null); break;
       default: falha(`Operador inválido: ${f.op}`);
     }
   }
@@ -343,21 +345,110 @@ function resumoDaAcao(nome, entrada, saida) {
   }
 }
 
-/* ───────────────────────── chamada ao Claude ───────────────────────── */
-async function chamarClaude(system, messages) {
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODEL(), max_tokens: 2000, system, tools: FERRAMENTAS, messages }),
-    signal: AbortSignal.timeout(45000),
-  });
-  if (!r.ok) {
-    const detalhe = await r.text().catch(() => '');
-    console.error('Anthropic API', r.status, detalhe.slice(0, 300));
-    const e = new Error('provider'); e.status = r.status; throw e;
-  }
-  return r.json();
+/* ───────────────────────── provedores de IA ───────────────────────── */
+// Cada adaptador conversa no formato do seu provedor, mas expõe o mesmo contrato:
+//   iniciar(historico) -> msgs
+//   passo(system, msgs) -> { texto } (fim) | { chamadas: [{ id, nome, entrada }] } (quer usar ferramentas)
+//   responder(msgs, itens) -> acrescenta os resultados das ferramentas em msgs
+async function erroDoProvedor(nome, r) {
+  const bruto = await r.text().catch(() => '');
+  let detalhe = bruto.slice(0, 300);
+  try { const j = JSON.parse(bruto); detalhe = j?.error?.message || j?.message || detalhe; } catch { /* texto puro */ }
+  console.error(nome, 'API', r.status, String(detalhe).slice(0, 300));
+  const e = new Error('provider'); e.status = r.status; e.detalhe = String(detalhe).slice(0, 300); throw e;
 }
+
+function adaptadorAnthropic({ chave, modelo }) {
+  return {
+    iniciar: (hist) => hist.map((m) => ({ role: m.role, content: m.content })),
+    async passo(system, msgs) {
+      const r = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify({ model: modelo, max_tokens: 2000, system, tools: FERRAMENTAS, messages: msgs }),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!r.ok) await erroDoProvedor('Anthropic', r);
+      const resp = await r.json();
+      const usos = (resp.content ?? []).filter((b) => b.type === 'tool_use');
+      if (resp.stop_reason !== 'tool_use' || usos.length === 0) {
+        return { texto: (resp.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim() };
+      }
+      msgs.push({ role: 'assistant', content: resp.content });
+      return { chamadas: usos.map((u) => ({ id: u.id, nome: u.name, entrada: u.input ?? {} })) };
+    },
+    responder(msgs, itens) {
+      msgs.push({ role: 'user', content: itens.map((i) => ({ type: 'tool_result', tool_use_id: i.id, content: i.texto, ...(i.erro ? { is_error: true } : {}) })) });
+    },
+  };
+}
+
+function adaptadorGemini({ chave, modelo }) {
+  const idsReais = new Set(); // ids que o próprio Gemini enviou (devem voltar na resposta)
+  const declaracoes = FERRAMENTAS.map((f) => ({ name: f.name, description: f.description, parametersJsonSchema: f.input_schema }));
+  return {
+    iniciar: (hist) => hist.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    async passo(system, msgs) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`, {
+        method: 'POST',
+        headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: msgs,
+          tools: [{ functionDeclarations: declaracoes }],
+          generationConfig: { maxOutputTokens: 2000 },
+        }),
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!r.ok) await erroDoProvedor('Gemini', r);
+      const resp = await r.json();
+      const partes = resp.candidates?.[0]?.content?.parts ?? [];
+      const chamadas = partes.filter((p) => p.functionCall);
+      if (chamadas.length === 0) {
+        return { texto: partes.filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('\n').trim() };
+      }
+      msgs.push({ role: 'model', parts: partes }); // devolvido como veio (preserva assinaturas de raciocínio)
+      return { chamadas: chamadas.map((p, i) => { const id = p.functionCall.id ?? `g${i}`; if (p.functionCall.id) idsReais.add(id); return { id, nome: p.functionCall.name, entrada: p.functionCall.args ?? {} }; }) };
+    },
+    responder(msgs, itens) {
+      msgs.push({
+        role: 'user',
+        parts: itens.map((i) => ({ functionResponse: { name: i.nome, ...(idsReais.has(i.id) ? { id: i.id } : {}), response: i.erro ? { error: i.texto } : { result: i.dados } } })),
+      });
+    },
+  };
+}
+
+/** Escolhe provedor/modelo/chave: primeiro o que o administrador cadastrou no painel, depois o ambiente. */
+async function resolverIA(url, userId) {
+  const info = { provider: null, modelo: null, chave: null, fonte: null, podeUsar: true, painel: 'sem_service_key' };
+  const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  let doPainel = null;
+  if (service) {
+    try {
+      const adm = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data, error } = await adm.rpc('agente_config_servidor', { p_user_id: userId });
+      if (error) { info.painel = 'erro_rpc'; console.error('config_ia:', error.message); }
+      else { info.painel = 'ok'; doPainel = data; }
+    } catch (e) { info.painel = 'erro_rpc'; console.error('config_ia:', e.message); }
+  }
+  if (doPainel?.provider && doPainel.chave) {
+    return { ...info, provider: doPainel.provider, modelo: doPainel.modelo || null, chave: doPainel.chave, fonte: 'painel', podeUsar: doPainel.pode_usar !== false };
+  }
+  // sem chave no painel: variáveis de ambiente
+  const pref = doPainel?.provider || process.env.AGENTE_PROVIDER;
+  const ordem = pref === 'gemini' ? ['gemini', 'anthropic'] : ['anthropic', 'gemini'];
+  for (const p of ordem) {
+    const chave = p === 'gemini' ? process.env.GEMINI_API_KEY : process.env.ANTHROPIC_API_KEY;
+    if (chave) return { ...info, provider: p, modelo: process.env.AGENTE_MODEL || null, chave, fonte: 'ambiente' };
+  }
+  return info;
+}
+
+const criarAdaptador = (ia) => {
+  const cfg = { chave: ia.chave, modelo: ia.modelo || MODELO_PADRAO[ia.provider] };
+  return ia.provider === 'gemini' ? adaptadorGemini(cfg) : adaptadorAnthropic(cfg);
+};
 
 const sistema = (nome) => `Você é o Agente IA do Controla+, um app brasileiro de finanças pessoais e agenda. Você atua em nome de ${nome || 'o usuário'} e tem controle total sobre os dados DESTA conta (lançamentos, categorias, contas, cartões e faturas, agenda e tarefas), usando as ferramentas. Hoje é ${hojeISO()}.
 
@@ -378,8 +469,8 @@ export default async function handler(req, res) {
 
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
   const anon = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
-  if (!process.env.ANTHROPIC_API_KEY || !url || !anon) {
-    return res.status(503).json({ error: 'agente_nao_configurado', mensagem: 'O Agente IA ainda não foi configurado no servidor (falta ANTHROPIC_API_KEY).' });
+  if (!url || !anon) {
+    return res.status(503).json({ error: 'agente_nao_configurado', mensagem: 'O Agente IA ainda não foi configurado no servidor.' });
   }
 
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -389,6 +480,30 @@ export default async function handler(req, res) {
   const { data: auth, error: authError } = await sb.auth.getUser(token);
   if (authError || !auth?.user) return res.status(401).json({ error: 'Sessão inválida. Entre novamente.' });
   const user = auth.user;
+
+  const ia = await resolverIA(url, user.id);
+
+  // teste de conexão (só administradores): faz uma chamada real com as ferramentas, para validar chave e modelo
+  if (req.body?.teste === true) {
+    const { data: ehAdmin } = await sb.rpc('is_admin');
+    if (ehAdmin !== true) return res.status(403).json({ error: 'Somente administradores.' });
+    if (!ia.provider) return res.status(200).json({ ok: false, painel: ia.painel, erro: 'Nenhuma chave cadastrada.' });
+    try {
+      const ad = criarAdaptador(ia);
+      const msgs = ad.iniciar([{ role: 'user', content: 'Responda apenas: ok' }]);
+      await ad.passo('Responda de forma curta.', msgs);
+      return res.status(200).json({ ok: true, provider: ia.provider, modelo: ia.modelo || MODELO_PADRAO[ia.provider], fonte: ia.fonte, painel: ia.painel });
+    } catch (err) {
+      return res.status(200).json({ ok: false, provider: ia.provider, modelo: ia.modelo || MODELO_PADRAO[ia.provider], fonte: ia.fonte, painel: ia.painel, erro: err.detalhe || err.message });
+    }
+  }
+
+  if (!ia.provider) {
+    return res.status(503).json({ error: 'agente_nao_configurado', mensagem: 'O Agente IA ainda não foi configurado. Peça ao administrador para cadastrar a chave da IA.' });
+  }
+  if (!ia.podeUsar) {
+    return res.status(403).json({ error: 'agente_indisponivel', mensagem: 'O Agente IA não está liberado para a sua conta no momento.' });
+  }
 
   const entrada = Array.isArray(req.body?.messages) ? req.body.messages : [];
   const historico = entrada
@@ -401,39 +516,36 @@ export default async function handler(req, res) {
   const ferramentas = criarFerramentas(sb, user.id);
   const acoes = [];
   let alterou = false;
-  const msgs = [...historico];
+  const adaptador = criarAdaptador(ia);
+  const msgs = adaptador.iniciar(historico);
   const nome = (user.user_metadata?.full_name || '').split(' ')[0];
 
   try {
     for (let passo = 0; passo < MAX_PASSOS; passo++) {
-      const resp = await chamarClaude(sistema(nome), msgs);
-      const usos = (resp.content ?? []).filter((b) => b.type === 'tool_use');
-      if (resp.stop_reason !== 'tool_use' || usos.length === 0) {
-        const texto = (resp.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-        return res.status(200).json({ reply: texto || 'Pronto.', acoes, alterou });
-      }
-      msgs.push({ role: 'assistant', content: resp.content });
-      const resultados = [];
-      for (const uso of usos) {
+      const r = await adaptador.passo(sistema(nome), msgs);
+      if (!r.chamadas) return res.status(200).json({ reply: r.texto || 'Pronto.', acoes, alterou });
+      const itens = [];
+      for (const uso of r.chamadas) {
+        const entrada = uso.entrada ?? {};
         try {
-          const fn = ferramentas[uso.name];
-          if (!fn) falha(`Ferramenta desconhecida: ${uso.name}`);
-          const saida = await fn(uso.input ?? {});
-          if (FERRAMENTAS_QUE_ALTERAM.has(uso.name)) { alterou = true; acoes.push({ ferramenta: uso.name, resumo: resumoDaAcao(uso.name, uso.input ?? {}, saida), ok: true }); }
-          let json = JSON.stringify(saida);
-          if (json.length > 12000) json = json.slice(0, 12000) + '…(resultado truncado)';
-          resultados.push({ type: 'tool_result', tool_use_id: uso.id, content: json });
+          const fn = ferramentas[uso.nome];
+          if (!fn) falha(`Ferramenta desconhecida: ${uso.nome}`);
+          const saida = await fn(entrada);
+          if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) { alterou = true; acoes.push({ ferramenta: uso.nome, resumo: resumoDaAcao(uso.nome, entrada, saida), ok: true }); }
+          const json = JSON.stringify(saida);
+          const grande = json.length > 12000;
+          itens.push({ id: uso.id, nome: uso.nome, texto: grande ? json.slice(0, 12000) + '…(resultado truncado)' : json, dados: grande ? { resultado_truncado: json.slice(0, 12000) } : saida });
         } catch (err) {
-          if (FERRAMENTAS_QUE_ALTERAM.has(uso.name)) acoes.push({ ferramenta: uso.name, resumo: `Falhou: ${err.amigavel ? err.message : 'erro ao executar'}`, ok: false });
-          resultados.push({ type: 'tool_result', tool_use_id: uso.id, is_error: true, content: err.amigavel ? err.message : 'Erro ao executar a ferramenta.' });
+          if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) acoes.push({ ferramenta: uso.nome, resumo: `Falhou: ${err.amigavel ? err.message : 'erro ao executar'}`, ok: false });
+          itens.push({ id: uso.id, nome: uso.nome, erro: true, texto: err.amigavel ? err.message : 'Erro ao executar a ferramenta.' });
         }
       }
-      msgs.push({ role: 'user', content: resultados });
+      adaptador.responder(msgs, itens);
     }
     return res.status(200).json({ reply: 'Essa tarefa ficou longa demais. Divida em partes menores, por favor.', acoes, alterou });
   } catch (err) {
     console.error('Erro no agente:', err.message);
-    const msg = err.status === 429 ? 'O agente está com muitas solicitações agora. Tente de novo em instantes.'
+    const msg = (err.status === 429 || err.status === 503) ? 'O serviço de IA está sobrecarregado agora. Tente de novo em instantes.'
       : err.name === 'TimeoutError' ? 'O agente demorou demais para responder. Tente de novo.'
       : 'Não consegui falar com o serviço de IA agora. Tente novamente.';
     return res.status(502).json({ error: msg, acoes, alterou });
