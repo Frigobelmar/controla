@@ -102,7 +102,7 @@ const AdminApp = () => {
   }
 
   return (
-    <div className="font-body text-on-surface antialiased bg-background min-h-screen">
+    <div className="font-body text-on-surface antialiased bg-background min-h-dvh">
       <header className="h-16 border-b border-outline-variant/20 bg-surface-container-low/80 backdrop-blur">
         <div className="h-full max-w-6xl mx-auto px-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

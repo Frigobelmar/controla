@@ -216,6 +216,22 @@
   }
 }
 
+/* Tela "fixa" no celular: sem zoom por pinça/duplo toque, sem rolagem lateral e sem o efeito
+   elástico que arrasta a página (cabeçalho e barra de abas já são fixos). Carrosséis com
+   rolagem horizontal continuam funcionando (pan-x). */
+html,
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip; /* "clip" não cria um segundo contêiner de rolagem no body */
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
+html {
+  overflow-x: hidden;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;

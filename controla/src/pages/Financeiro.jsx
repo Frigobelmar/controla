@@ -486,7 +486,7 @@ const Financeiro = ({ setTab, openTransaction }) => {
               Finanças
             </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => openTransaction('expense')}
               className="flex items-center gap-2 px-4 py-2 rounded-xl bg-error/10 border border-error/20 text-error hover:bg-error/20 transition-all text-sm"
