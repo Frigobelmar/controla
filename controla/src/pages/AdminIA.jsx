@@ -209,6 +209,11 @@ const AdminIA = () => {
         </div>
       </section>
 
+      <p className="text-xs text-on-surface-variant px-1 flex gap-2">
+        <Icon name="shield" style={{ fontSize: 16 }} className="shrink-0" />
+        Plano B automático: se o modelo escolhido estiver sobrecarregado, o agente tenta sozinho outro modelo do mesmo provedor e, se você cadastrou a chave dos dois provedores, o outro provedor. Cadastre as duas chaves para ter mais segurança.
+      </p>
+
       {msg && <p role="status" className={`text-sm px-1 ${msg.tipo === 'ok' ? 'text-success' : 'text-error'}`}>{msg.texto}</p>}
 
       <div className="grid sm:grid-cols-2 gap-2">

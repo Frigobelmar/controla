@@ -358,16 +358,25 @@ async function erroDoProvedor(nome, r) {
   const e = new Error('provider'); e.status = r.status; e.detalhe = String(detalhe).slice(0, 300); throw e;
 }
 
-function adaptadorAnthropic({ chave, modelo }) {
+// Sobrecarga momentânea do provedor (429/503) é comum: tenta de novo até 2 vezes antes de desistir.
+async function comRetentativa(chamada, maximo = 2) {
+  for (let tentativa = 0; ; tentativa++) {
+    const r = await chamada();
+    if (r.ok || (r.status !== 429 && r.status !== 503) || tentativa >= maximo) return r;
+    await new Promise((ok) => setTimeout(ok, 1500 * (tentativa + 1)));
+  }
+}
+
+function adaptadorAnthropic({ chave, modelo, retentativas }) {
   return {
     iniciar: (hist) => hist.map((m) => ({ role: m.role, content: m.content })),
     async passo(system, msgs) {
-      const r = await fetch('https://api.anthropic.com/v1/messages', {
+      const r = await comRetentativa(() => fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'x-api-key': chave, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
         body: JSON.stringify({ model: modelo, max_tokens: 2000, system, tools: FERRAMENTAS, messages: msgs }),
         signal: AbortSignal.timeout(45000),
-      });
+      }), retentativas);
       if (!r.ok) await erroDoProvedor('Anthropic', r);
       const resp = await r.json();
       const usos = (resp.content ?? []).filter((b) => b.type === 'tool_use');
@@ -383,13 +392,13 @@ function adaptadorAnthropic({ chave, modelo }) {
   };
 }
 
-function adaptadorGemini({ chave, modelo }) {
+function adaptadorGemini({ chave, modelo, retentativas }) {
   const idsReais = new Set(); // ids que o próprio Gemini enviou (devem voltar na resposta)
   const declaracoes = FERRAMENTAS.map((f) => ({ name: f.name, description: f.description, parametersJsonSchema: f.input_schema }));
   return {
     iniciar: (hist) => hist.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
     async passo(system, msgs) {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`, {
+      const r = await comRetentativa(() => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelo)}:generateContent`, {
         method: 'POST',
         headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -399,7 +408,7 @@ function adaptadorGemini({ chave, modelo }) {
           generationConfig: { maxOutputTokens: 2000 },
         }),
         signal: AbortSignal.timeout(45000),
-      });
+      }), retentativas);
       if (!r.ok) await erroDoProvedor('Gemini', r);
       const resp = await r.json();
       const partes = resp.candidates?.[0]?.content?.parts ?? [];
@@ -433,27 +442,55 @@ async function resolverIA(url, userId) {
     } catch (e) { info.painel = 'erro_rpc'; console.error('config_ia:', e.message); }
   }
   if (doPainel?.provider && doPainel.chave) {
-    return { ...info, provider: doPainel.provider, modelo: doPainel.modelo || null, chave: doPainel.chave, fonte: 'painel', podeUsar: doPainel.pode_usar !== false };
+    return { ...info, provider: doPainel.provider, modelo: doPainel.modelo || null, chave: doPainel.chave, fonte: 'painel', podeUsar: doPainel.pode_usar !== false, alternativa: doPainel.alternativa ?? null };
   }
   // sem chave no painel: variáveis de ambiente
   const pref = doPainel?.provider || process.env.AGENTE_PROVIDER;
   const ordem = pref === 'gemini' ? ['gemini', 'anthropic'] : ['anthropic', 'gemini'];
   for (const p of ordem) {
     const chave = p === 'gemini' ? process.env.GEMINI_API_KEY : process.env.ANTHROPIC_API_KEY;
-    if (chave) return { ...info, provider: p, modelo: process.env.AGENTE_MODEL || null, chave, fonte: 'ambiente' };
+    if (chave) {
+      const outro = p === 'gemini' ? 'anthropic' : 'gemini';
+      const chaveOutro = outro === 'gemini' ? process.env.GEMINI_API_KEY : process.env.ANTHROPIC_API_KEY;
+      return { ...info, provider: p, modelo: process.env.AGENTE_MODEL || null, chave, fonte: 'ambiente', alternativa: chaveOutro ? { provider: outro, modelo: null, chave: chaveOutro } : null };
+    }
   }
   return info;
 }
 
 const criarAdaptador = (ia) => {
-  const cfg = { chave: ia.chave, modelo: ia.modelo || MODELO_PADRAO[ia.provider] };
+  const cfg = { chave: ia.chave, modelo: ia.modelo || MODELO_PADRAO[ia.provider], retentativas: ia.retentativas ?? 2 };
   return ia.provider === 'gemini' ? adaptadorGemini(cfg) : adaptadorAnthropic(cfg);
 };
+
+/* Plano B quando o provedor está sobrecarregado: outro modelo do mesmo provedor e, se houver chave,
+   o outro provedor. Só vale recomeçar com outro provedor enquanto nenhuma alteração foi feita na conta. */
+const MODELOS_RESERVA = {
+  gemini: ['gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.5-flash'],
+  anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+};
+function candidatosDeIA(ia) {
+  const efetivo = (c) => c.modelo || MODELO_PADRAO[c.provider];
+  const principal = { provider: ia.provider, chave: ia.chave, modelo: efetivo(ia), retentativas: 2 };
+  const mesmo = MODELOS_RESERVA[ia.provider].filter((m) => m !== principal.modelo)
+    .map((modelo) => ({ provider: ia.provider, chave: ia.chave, modelo, retentativas: 0 }));
+  const outro = [];
+  if (ia.alternativa?.chave && MODELOS_RESERVA[ia.alternativa.provider]) {
+    const alt = ia.alternativa;
+    outro.push({ provider: alt.provider, chave: alt.chave, modelo: efetivo(alt), retentativas: 0 });
+  }
+  return [principal, ...mesmo.slice(0, 1), ...outro, ...mesmo.slice(1)];
+}
+const provedorSobrecarregado = (e) => [429, 500, 502, 503, 504].includes(e?.status) || e?.name === 'TimeoutError';
 
 const sistema = (nome) => `Você é o Agente IA do Controla+, um app brasileiro de finanças pessoais e agenda. Você atua em nome de ${nome || 'o usuário'} e tem controle total sobre os dados DESTA conta (lançamentos, categorias, contas, cartões e faturas, agenda e tarefas), usando as ferramentas. Hoje é ${hojeISO()}.
 
 Regras:
 - Responda em português do Brasil, de forma curta e direta. Valores em R$ (ex.: R$ 1.234,56) e datas em dd/mm/aaaa.
+- Tom amigável e visual: use emojis com moderação para dar clareza (1 no começo da resposta e 1 por item de lista, nunca vários seguidos). Use **negrito** só em valores e destaques importantes.
+  Emojis por tema: 💳 cartão/fatura · 🏠 moradia/aluguel · 🛒 mercado/alimentação · 🍽️ restaurantes · 🚗 transporte · 🩺 saúde · 🎉 lazer · 📚 educação · 🛍️ compras · 💡 contas de consumo (luz, água, internet) · 💰 receitas/salário · 📈 saldo positivo · 📉 gastos acima do normal · ✅ pago/concluído/feito · ⏳ pendente/previsto · ⚠️ atenção/vencendo/atrasado · 🗑️ exclusão · 📅 agenda e datas · 📝 tarefas · 🏦 contas bancárias · 🎯 metas · 🤔 quando precisar perguntar algo.
+  Para listas e rankings, um item por linha, no formato "1. 💳 Cartão de crédito — **R$ 2.548,35**" (ou "- ⚠️ Energia — vence 25/12 — **R$ 180,00**"). Termine resumos com uma linha de total e, se fizer sentido, uma dica curta ou observação (ex.: "💡 O cartão é o maior peso do mês."). Em confirmações de alteração comece com ✅ e diga o que foi feito. Em erros ou dados faltando, use 🤔 ou ⚠️ e diga o que precisa.
+  Não use tabelas, títulos com # nem blocos de código.
 - Para consultar números use resumo_financeiro ou listar_registros; nunca invente dados. Se faltar uma informação essencial (valor, data, qual cartão), pergunte.
 - Antes de usar categoria_id, conta_id ou cartao_id, busque o id real; se a categoria pedida não existir, crie-a ou pergunte.
 - Para alterações simples e claras, execute e confirme o que foi feito. Antes de EXCLUIR (ou desfazer pagamento), liste o que será apagado e peça confirmação; só chame com confirmado_pelo_usuario=true depois que o usuário disser "sim"/confirmar.
@@ -516,33 +553,49 @@ export default async function handler(req, res) {
   const ferramentas = criarFerramentas(sb, user.id);
   const acoes = [];
   let alterou = false;
-  const adaptador = criarAdaptador(ia);
-  const msgs = adaptador.iniciar(historico);
+  const candidatos = candidatosDeIA(ia);
   const nome = (user.user_metadata?.full_name || '').split(' ')[0];
+  const inicio = Date.now();
 
   try {
-    for (let passo = 0; passo < MAX_PASSOS; passo++) {
-      const r = await adaptador.passo(sistema(nome), msgs);
-      if (!r.chamadas) return res.status(200).json({ reply: r.texto || 'Pronto.', acoes, alterou });
-      const itens = [];
-      for (const uso of r.chamadas) {
-        const entrada = uso.entrada ?? {};
-        try {
-          const fn = ferramentas[uso.nome];
-          if (!fn) falha(`Ferramenta desconhecida: ${uso.nome}`);
-          const saida = await fn(entrada);
-          if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) { alterou = true; acoes.push({ ferramenta: uso.nome, resumo: resumoDaAcao(uso.nome, entrada, saida), ok: true }); }
-          const json = JSON.stringify(saida);
-          const grande = json.length > 12000;
-          itens.push({ id: uso.id, nome: uso.nome, texto: grande ? json.slice(0, 12000) + '…(resultado truncado)' : json, dados: grande ? { resultado_truncado: json.slice(0, 12000) } : saida });
-        } catch (err) {
-          if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) acoes.push({ ferramenta: uso.nome, resumo: `Falhou: ${err.amigavel ? err.message : 'erro ao executar'}`, ok: false });
-          itens.push({ id: uso.id, nome: uso.nome, erro: true, texto: err.amigavel ? err.message : 'Erro ao executar a ferramenta.' });
+    let ultimoErro = null;
+    for (let i = 0; i < candidatos.length; i++) {
+      // sem tempo (limite da função é 60 s) ou já houve alteração na conta: não recomeça com outro modelo
+      if (i > 0 && (alterou || Date.now() - inicio > 35000)) break;
+      const cand = candidatos[i];
+      const adaptador = criarAdaptador(cand);
+      const msgs = adaptador.iniciar(historico);
+      acoes.length = 0;
+      try {
+        for (let passo = 0; passo < MAX_PASSOS; passo++) {
+          const r = await adaptador.passo(sistema(nome), msgs);
+          if (!r.chamadas) return res.status(200).json({ reply: r.texto || 'Pronto.', acoes, alterou });
+          const itens = [];
+          for (const uso of r.chamadas) {
+            const entrada = uso.entrada ?? {};
+            try {
+              const fn = ferramentas[uso.nome];
+              if (!fn) falha(`Ferramenta desconhecida: ${uso.nome}`);
+              const saida = await fn(entrada);
+              if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) { alterou = true; acoes.push({ ferramenta: uso.nome, resumo: resumoDaAcao(uso.nome, entrada, saida), ok: true }); }
+              const json = JSON.stringify(saida);
+              const grande = json.length > 12000;
+              itens.push({ id: uso.id, nome: uso.nome, texto: grande ? json.slice(0, 12000) + '…(resultado truncado)' : json, dados: grande ? { resultado_truncado: json.slice(0, 12000) } : saida });
+            } catch (err) {
+              if (FERRAMENTAS_QUE_ALTERAM.has(uso.nome)) acoes.push({ ferramenta: uso.nome, resumo: `Falhou: ${err.amigavel ? err.message : 'erro ao executar'}`, ok: false });
+              itens.push({ id: uso.id, nome: uso.nome, erro: true, texto: err.amigavel ? err.message : 'Erro ao executar a ferramenta.' });
+            }
+          }
+          adaptador.responder(msgs, itens);
         }
+        return res.status(200).json({ reply: 'Essa tarefa ficou longa demais. Divida em partes menores, por favor.', acoes, alterou });
+      } catch (err) {
+        if (!provedorSobrecarregado(err)) throw err;
+        ultimoErro = err;
+        console.error(`Plano B: ${cand.provider}/${cand.modelo} indisponível (${err.status ?? err.name})`);
       }
-      adaptador.responder(msgs, itens);
     }
-    return res.status(200).json({ reply: 'Essa tarefa ficou longa demais. Divida em partes menores, por favor.', acoes, alterou });
+    throw ultimoErro ?? new Error('sem candidatos');
   } catch (err) {
     console.error('Erro no agente:', err.message);
     const msg = (err.status === 429 || err.status === 503) ? 'O serviço de IA está sobrecarregado agora. Tente de novo em instantes.'
